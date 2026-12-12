@@ -1,0 +1,10 @@
+{
+  "background_color": "#ffffff",
+  "description": "CodeKitchen",
+  "display": "standalone",
+  "name": "CodeKitchen",
+  "short_name": "CodeKitchen",
+  "start_url": "/index.html",
+  "theme_color": "#ffffff",
+  "scope": "/"
+}
