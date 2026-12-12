@@ -52,7 +52,7 @@ Since I want to be a bit more playful, I'll use the kitchen term as the product,
 In the kitchen, it show orders. In technical terms, an order is a task. A task metaphorically resembles a work scope of about 1-3 story point Jira ticket. (Note: we do not plan to integrate with Jira for this product. This is just a metaphore)
 
 1 order is worked on 1 git branch with working directory on a worktree.
-- Git branch is created and inherited from user selected branch - with "default branch" (that is set during setup) as the default option. or inherit from other order working in progress.
+- Git branch is created and inherited from user selected branch - with "default branch" (that is set during setup) as the default option or user selects base branch explicitly.
 - A worktree managed by CodeKitchen is a "bench". Bench is created on demand if one is not avaliable. Setup script runs before bench is ready for use (both new and reused bench).
 
 An order has an identifier (number), name (single line string, user provided name), and later will have details (multi line string, out of scope of v0)
@@ -97,7 +97,6 @@ Initial landing page: pick a folder, for example, `/mnt/Data/Codes/CodeKitchen`,
 Setup asks for
 - Default branch (can be remote branch too)
 - Worktree preparation script
-  - The script must be idempotent and it may be run on good worktree or run on reusing old worktree. Advised that script run on reusing worktree to be fast. (ie. don't use `npm ci` and use `npm install`). Advised to clean up any ignored files that could cause other side effects.
 - TODO: once i have more ideas
 
 Setup MUST validate existance of default branch.
@@ -216,11 +215,13 @@ This creates a planned order. If the checkbox is ticked, it does "Order Start" i
 
 If waiting order depends on no cooking or waiting order, system default to base on default branch if user click the button, and asks with a dialog for base branch if user click.
 
-System does not allow starting a waiting order if does not match both above conditions.
+System does not allow starting a waiting order if does not match condition above.
+
+System refuses to start if used workbench is at the maximum count.
 
 Note: UI/UX on planned item and order creation should reflect this logic above too (ie. should it be split button, should button be disabled)
 
-Validate that branch does not exist if it is local branch. If base branch is a remote branch, `git fetch <remote> <branch>` runs first. If failed due to network unavaliable, it continues anyway if `<remote>/<branch>` exists locally, but fails if it does not. 
+Validate that branch exists if it is local branch. If base branch is a remote branch, `git fetch <remote> <branch>` runs first. If failed due to network unavaliable, it continues anyway if `<remote>/<branch>` exists locally, but fails if it does not.
 
 #### Order page
 
@@ -313,11 +314,21 @@ TODO Design: similar to UnoVibe FE.
 
 ### Order's branch
 
-Branch is created from order with its id and the kebab-case version of the valid characters from the base branch. If the branch already exists, tiebreak by adding dash and some numbers or characters is fine.
+Branch is created from order with its id and the kebab-case version of the english characters on the title. If the generated branch name already exists (due to failure and retry or some other edge case that somehow that branch exists), tiebreak by adding dash and some numbers or characters is fine.
+
+With other language characters or other special characters, ignore those characters. If all characters are ignored, it will just be the id. Spaces become `-`. Trim start and end
+
+Example:
+- #12 Implement User Authentication -> `codekitchen/012-implement-user-authentication`
+- #13 Don't do this!? -> `codekitchen/013-dont-do-this`
+- #14 հеⅼⅼо ԝо𝗋ⅼԁ -> `codekitchen/014` # character lookalike are not treated as regular english characters
+- #15 สวัสดี -> `codekitchen/015` # foreign language are not regular english characters
 
 Order branch cannot be deleted or unlinked while order is active.
 
-Order branch does not have HEAD set. Like when creating a branch from VSCode. This avoid `git push` unintentionally push to HEAD instead of remote.
+Order branch does not have tracking set. Like when creating a branch from VSCode. This avoid `git push` unintentionally push to tracking branch instead of remote.
+
+CodeKitchen can create the branch `git checkout --no-track -b` where base branch is from the user selected base branch. If `mr` CLI is installed, it must set the base via `mr base set <ref> --no-fetch` after its own fetch, not by writing `mr-base` itself.
 
 #### mr and mr-diff CLI integration
 
@@ -412,6 +423,8 @@ Kitchens have separate database store and ids are scoped to each kitechen. Two d
 
 Order and bench ids are monotonically numbering. Do not reuse ids from finished orders or released worktrees.
 
+Each order records the base ref selected when it starts (`base_ref`) in the kitchen database. This is the source of truth for branch ancestry, cleanup protection, and later retargeting. The `mr-base` file is only a mirror for the `mr` CLI and may be missing (`mr` not installed) or stale (bench reused).
+
 ### AI agents compatibility
 
 Chats should be implemented by ensuring it is suitable for many providers.
@@ -431,7 +444,9 @@ These limites are there to prevent accidentally eating up all disk spaces.
 
 #### Bench initialization and reuse
 
-The user provided script during setup is run after bench is initialized or reused. CodeKitchen will NOT remove git ignored files. If user wishes to remove ignored files and start fresh, they can put `git clean -x` as part of their script.
+The user provided script during setup is run after bench is initialized or reused. The script must be idempotent and it may be run on good worktree or run on reusing old worktree. Advised that script run on reusing worktree to be fast. (ie. don't use `npm ci` and use `npm install`). Advised to clean up any ignored files that could cause other side effects. - These recommendation can be in the dialog.
+
+CodeKitchen will NOT remove git ignored files. If user wishes to remove ignored files and start fresh, they can put `git clean -fdx` as part of their script.
 
 ### Git operations page for order: view diff, stage, commit, push, and publish
 
@@ -440,8 +455,11 @@ A diff view to show user what files have been changed. User can stage and unstag
 User can also publish MRs and PRs.
 
 User in this page can merge to base branch and serve.
-- Requires my `mr` and `mr-diff` CLI (check for `mr-diff` CLI existance to confirm it's my `mr` CLI and not the popular one)
-- Runs `mr merge` which rebases the branch on top of base branch, squashes the changes, and add the commit to the other branch. If there are errors (likely conflict), stop and report user to resolve error/resolve conflict. They can go abort rebase if they want to.
+- Requires my `mr` and `mr-diff` CLI (check for `mr-diff` CLI existence to confirm it's my `mr` CLI and not the popular one)
+- Runs `mr merge` (rebase the order branch onto the base, then squash into the base) with `--no-fetch` after CodeKitchen performs its own fetch when the base is remote. `--no-fetch` keeps the offline behavior of Order Start. CodeKitchen passes `--no-push` by default so `mr`'s `merge.push=auto` does not push a protected remote base; pushing is an explicit user choice.
+- CodeKitchen runs its own clean check (including untracked files) first. The base branch must have a local branch checked out in a clean, idle worktree (for a remote base such as `origin/main`, that is the local `main`). If not, disable the action and explain what is missing.
+- If there are errors (likely conflict), stop and show the command's output verbatim; never auto-reset either worktree. A rebase conflict is resolved in the order's bench; a squash conflict is resolved in the base worktree, using the recovery commands `mr` prints.
+- Known edge case: the squash can conflict in the base worktree even after the rebase in the order's bench succeeded; treat both as the same "stop and show recovery steps" flow.
 
 Whenever there are no changes locally, there is also a "Mark as served" option - usually used when PRs or MRs are merged. Optionally, a "[trash] Abandon order" is also here.
 
@@ -453,7 +471,7 @@ Every 7 days, the system will ask for cleaning up if the bench count or stale br
 
 Cleanup process will advise
 - Prune unused bench down to the count warning
-- Delete stale branches that is not checked out to any worktrees
+- Delete stale branches: branches of finished orders that are not checked out in any worktree, are not the recorded `base_ref` of any unfinished order, and are not referenced by any worktree's `mr base`
 
 ### Only one instance of CodeKitchen open
 
@@ -513,7 +531,7 @@ Out of scope of v0:
 - Pausing
 - Restoring finished orders
 - No order description
-- Order dependencies (must be done after)
+- Order dependencies (must be done before)
 - SHOULD NOT violation recovery - all cases can be "Error or undefined behavior"
 - GitLab/GitHub integration - do not open PR/MR
 - Git diff view and management and pushing code
@@ -550,12 +568,6 @@ Before git review changes are implemented: the button dropdown option only have 
 #012 ● Active • Bench 01
 
 # Implement user authentication
-
-Description
-> We would like to support authentication with password.
-> 
-> Need to make it secure and make sure to refresh token.
-> Timeout is after 6 hours.
 
 Implementing Branch: codekitchen/012-implement-user-authentication
 ```
