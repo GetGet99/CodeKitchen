@@ -51,7 +51,9 @@ Since I want to be a bit more playful, I'll use the kitchen term as the product,
 
 In the kitchen, it show orders. In technical terms, an order is a task. A task metaphorically resembles a work scope of about 1-3 story point Jira ticket. (Note: we do not plan to integrate with Jira for this product. This is just a metaphore)
 
-1 order is worked on 1 git branch with working directory on a worktree. A worktree managed by CodeKitchen is a "bench". Bench is created on demand if one is not avaliable. Setup script runs before bench is ready for use (both new and reused bench).
+1 order is worked on 1 git branch with working directory on a worktree.
+- Git branch is created and inherited from user selected branch - with "default branch" (that is set during setup) as the default option. or inherit from other order working in progress.
+- A worktree managed by CodeKitchen is a "bench". Bench is created on demand if one is not avaliable. Setup script runs before bench is ready for use (both new and reused bench).
 
 An order has an identifier (number), name (single line string, user provided name), and later will have details (multi line string, out of scope of v0)
 
@@ -93,9 +95,12 @@ Initial landing page: pick a folder, for example, `/mnt/Data/Codes/CodeKitchen`,
 #### Setup dialog
 
 Setup asks for
-- Default branch
+- Default branch (can be remote branch too)
 - Worktree preparation script
+  - The script must be idempotent and it may be run on good worktree or run on reusing old worktree. Advised that script run on reusing worktree to be fast. (ie. don't use `npm ci` and use `npm install`). Advised to clean up any ignored files that could cause other side effects.
 - TODO: once i have more ideas
+
+Setup MUST validate existance of default branch.
 
 #### Kitchen manager
 
@@ -119,14 +124,32 @@ Logbook # Finished orders
 Benches # Manage benches
 Settings
 ```
+
+Sidebar does not include paused orders and finished orders.
+
 #### Order Board
+
+Order board represents a "Home" that user will usually return to so that they can manage.
+
 ```
 [Order] [Order] [Order]
 [Order] [Order] [Order]
 [Order] [Order]
 [Button: new order button] # always align left
 ```
-Order
+Planned Order
+```
+┌──────────────────────────────────────────────┐
+│ #012 ○ Planned                        │
+│ Implement user authentication           │
+│                                         │
+│                                              │
+│ We would like to support authentication with password... │
+│                                              │
+│                      [(Play button) Start][v] │
+└──────────────────────────────────────────────┘
+```
+Active Order
 ```
 ┌──────────────────────────────────────────────┐
 │ [spinner] #012 ● Active • Bench 01          │
@@ -137,11 +160,29 @@ Order
 │ We would like to support authentication with password... │
 │                                              │
 │ Sessions                                     │
-│  ● Initial implementation                    │
+│  [checkmark] Initial implementation          │
 │  [spinner] Fix token refresh                 │
 │  [spinner] Investigate session expiry        │
 │                                              │
-│ [Bench Commands]                  [Serve][v] │
+│ [Bench Commands]         [Review changes][v] │
+└──────────────────────────────────────────────┘
+```
+Paused Order
+```
+┌──────────────────────────────────────────────┐
+│ [ pause ] #012 ○ Paused • Bench 01          │
+│ [ icon  ] # Implement user authentication    │
+│                                              │
+│ ⎇ codekitchen/012-implement-user-authentication │
+│                                              │
+│ We would like to support authentication with password... │
+│                                              │
+│ Sessions                                     │
+│  [checkmark] Initial implementation          │
+│  [pause] Fix token refresh                   │
+│  [pause] Investigate session expiry          │
+│                                              │
+│ [Bench Commands]      [(Play button) Resume] │
 └──────────────────────────────────────────────┘
 ```
 
@@ -159,13 +200,31 @@ Order
   - Open in Terminal
   - Open in Editor
   - Open in File Manager
-- Serve is the default option (meaning: mark as done). Other options on the split button are
-  - Merge to `<branch name>` and Serve
-  - GitHub: Open PR
-  - GitLab: Open MR
+- Start button split button dropdown is "Start from different base branch"
+- Review changes is the default option (meaning: mark as done). Other options on the split button are
   - [trash] Abandon
 
 Unlike "Serve"/"Merge to `<branch name>`","[trash] Abandon," Open PR and Open MR do not transition state.
+
+##### Order Creation
+
+Order creation asks for the title, optional description, and a checkbox "Give this order a bench now."
+
+System also asks for optional field: orders dependencies (order(s) that must be done before this item).
+
+This creates a planned order. If the checkbox is ticked, it does "Order Start" immedietely after creation.
+
+##### Order Start
+
+If waiting order depends on no cooking or waiting order, system default to base on default branch if user click the button, and asks with a dialog for base branch if user click
+
+If waiting order depends on 1 cooking order and no other cooking or waiting order, system show confirm dialog stating that it will use the base branch of the cooking order and show its name.
+
+System does not allow starting a waiting order if does not match both above conditions.
+
+Note: UI/UX on planned item and order creation should reflect this logic above too (ie. should it be split button, should button be disabled)
+
+If base branch is a remote branch, `git fetch` runs first. If failed due to network unavaliable, it continues anyway. Only error if the base branch does not exist. (Previous step SHOULD validate beforehand)
 
 #### Order page
 
@@ -196,7 +255,7 @@ Sessions
 Session state is similar to the previous one:
 - `?`: at least a session has a question
 - key icon: at least a session has a permission request
-- ProgressRing spinning: at least one session is working
+- ProgressRing spinning: at least one session is cooking
 - check mark: Nothing running (after at least a session is completed)
 - chat: Nothing running
 
@@ -225,9 +284,52 @@ for avaliable bench
 for occupied bench
 - Navigate to order
 
+#### Logbook
+
+Logbook shows the list of finished orders.
+
+```
+┌────────────────────────────────────────┐
+│ Logbook [Clean up unused branches] │
+├────────────────────────────────────────┤
+│ #001    Served                   ⋮ │
+│ #002    Served                   ⋮ │
+│ #003    Abandoned                ⋮ │
+│ #004    Abandoned                ⋮ │
+└────────────────────────────────────────┘
+```
+
+`⋮` Manage order
+
+- Recall - recall the order back to work
+  - Confirmation dialog asking to bring back to active or planned state
+- Delete - deletes the item permanently
+  - Branch is no longer owned by CodeKitchen (more in ownership section below)
+  - Optionally a confirmation dialog stating this cannot be undone and asking whether to also delete the branch.
+- Unlink branch
+  - confirmation dialog stating that this item will no longer be able to be recalled 
+- Delete branch
+  - confirmation dialog stating that this item will no longer be able to be recalled and local branch data will be permanantly lost
+
 #### Chat Page
 
 TODO Design: similar to UnoVibe FE.
+
+### Order's branch
+
+Branch is created from order with its id and the kebab-case version of the valid characters from the base branch. If the branch already exists, tiebreak by adding dash and some numbers or characters is fine.
+
+Order branch cannot be deleted or unlinked while order is active.
+
+Order branch does not have HEAD set. Like when creating a branch from VSCode. This avoid `git push` unintentionally push to HEAD instead of remote.
+
+#### mr and mr-diff CLI integration
+
+*not the regular mr CLI, the my-cli one*
+
+Learn more: `/mnt/Data/Codes/utilities/`
+
+If they are installed, `mr base` is set to correct base branch after branch is created. This allows `mr-diff` reports to be correct.
 
 ### Git, Branches, Benches, and Worktrees Ownership
 
@@ -273,7 +375,7 @@ Ensuring that bench is actually avaliable and exists on disk and order's bench i
 
 #### Transition from cooking states to any of finished states
 
-On the same bench, before transitioning to any of finished states, bench must contain the assigned git branch (rejects different checkout branch, working tree in middle of rebase or cherry-pick, for instance) and contains no uncommited work.
+On the same bench, before transitioning to any of finished states, bench must contain the assigned git branch (rejects different checkout branch, working tree in middle of rebase or cherry-pick, for instance) and contains no uncommited work (no staged and untracked files).
 
 ##### Transition from abandon state
 
@@ -317,11 +419,63 @@ Order and bench ids are monotonically numbering. Do not reuse ids from finished 
 Chats should be implemented by ensuring it is suitable for many providers.
 - ACP
 - OpenCode v2 API
-- User-provided OpenAI-compatible API key
+
+### Bench creation
+
+Default warning bench count per kitchen: 15 benches.
+Default maximum bench count per kitchen: 20 benches.
+
+Each kitchen can configure a different default depending on their needs.
+
+Benches are created on demand if a new order does not have a bench to work on unless it hit the limit. Warning can be shown as the indicator on the "Benches" tab.
+
+These limites are there to prevent accidentally eating up all disk spaces.
+
+#### Bench initialization and reuse
+
+The user provided script during setup is run after bench is initialized or reused. CodeKitchen will NOT remove git ignored files. If user wishes to remove ignored files and start fresh, they can put `git clean -x` as part of their script.
+
+### Git operations page for order: view diff, stage, commit, push, and publish
+
+A diff view to show user what files have been changed. User can stage and unstage sections, files. and make commits and push.
+
+User can also publish MRs and PRs.
+
+User in this page can merge to base branch and serve.
+- This option rebases the branch on top of base branch, squashes the changes, and add the commit to the other branch. If base branch is a remote branch, push. If there are conflicts during rebase, stop and report to user. This option is only avaliable if base branch is checked out. Optional improvement: to take a bench to do merging 
+
+Whenever there are no changes locally, there is also a "Mark as served" option - usually used when PRs or MRs are merged. Optionally, a "[trash] Abandon order" is also here.
+
+Design: TBD, out of scope of v0 and v1. user can open folder in code editor or terminal to review code, push code up, and open PR/MR manually
+
+### Scheduled cleanup prompt
+
+Every 7 days, the system will ask for cleaning up if the bench count or stale branch count is deemed too high. User can snooze the prompt or start cleaning up process.
+
+Cleanup process will advise
+- Prune unused bench down to the count warning
+- Delete stale branches that is not checked out to any worktrees
+
+### Only once instance of CodeKitchen open
+
+Resolve the opened folder with `git rev-parse --git-common-dir` (realpath), so a subfolder, a symlink, or an existing worktree maps to the same kitchen. Then enforce one active instance per kitchen (lock file or focus-existing-window). Otherwise two windows each "own" the same benches, both write the DB, and the ownership model is fiction. Cheap now, painful later.
 
 ### Far future vision
 
+User-provided OpenAI-compatible API key and CodeKitchen owned agent loop.
+
 Remote Kitchen - operations are done on the server side.
+
+Note that the spec today focuses more on local and will have a lot of that wording. This does not need to be designed for today apart from ensuring that implementation can be swapped easily (interface and implementation, async, clear separation of concerns).
+
+### Out of scope
+
+These are intentionally out of scope.
+
+- Releasing or deleting a bench that has a working order assigned to from CodeKitchen UI - Working order is still working and we cannot throw that away. Especially if it has uncommitted changes. User should decide to abandon or serve the order first, then a bench can be deleted.
+- Paused order not getting cleaned up automatically - same as above reasoning. If it has work pending, we should not delete it.
+- Paused order causing bench starvation - Paused orders are still in order board so it will remain visible until it's completed, therefore it is not hard to miss paused orders that are taking up benches.
+- Restricting to only one session running per order - one session could be doing the writes and others are not readonly and it would work fine in most case. We assume that user understands implication of running two sessions in the same benches - they shouldn't if it's a write, as I imagine it's a problem with Cursor agent window too, not just CodeKitchen quirks.
 
 ## Architechture
 
@@ -329,8 +483,8 @@ A few most important things
 
 1. While this is a single C# app. Separate responsbility clearly like how web apps are built: FE <-> BE <-> IO / Storage / External System
   - FE: only store necessary in memory states
-  - BE: Business logic and connection only. Does not store any states. Caches may be acceptable when required
-  - IO / Storage / External system
+  - BE: Business logic and connection only. Does not store any states in memory (states go to DB). Caches may be acceptable when required. BE should be stateless per request.
+  - DB / IO / Storage / External system
   - Preferably, create 1 C# library project for BE, 1 C# project per other connectors (Storage API / Git APIs) or use library (SQLite or something)
 2. Interfaces and implementation: See far future and AI agents compatibility section. Maybe one day we will have multiple implementations
 3. Everything async: Remote stuff means network means slow means should be async rather than blocking UI
@@ -349,11 +503,17 @@ You may pick:
 Start with being order and bench manager.
 
 Out of scope of v0:
+- "Far future vision" does not apply (except architechture should be properly designed with interface and stuff I recommend earlier)
 - AI and Chat features
 - Pausing
 - Restoring finished orders
+- Order description: title only
+- Order dependencies (must be done after)
 - SHOULD NOT violation recovery - all cases can be "Error or undefined behavior"
 - GitLab/GitHub integration - do not open PR/MR
+- Git diff view and management and pushing code
+- Scheduled cleanup prompt
+- `mr`/`mr-diff` integration
 
 ```
 Order Board # All waiting and cooking orders, create new order in this page
@@ -375,11 +535,11 @@ Benches # Manage benches
 │                                              │
 │ ⎇ codekitchen/012-implement-user-authentication │
 │                                              │
-│ We would like to support authentication with password... │
-│                                              │
-│ [Bench Commands]                  [Serve][v] │
+│ [Bench Commands]         [Mark as served][v] │
 └──────────────────────────────────────────────┘
 ```
+
+Before git review changes are implemented: the button dropdown option only have "[trash] Abandon" option.
 
 ```
 #012 ● Active • Bench 01
@@ -411,5 +571,12 @@ Implementing Branch: codekitchen/012-implement-user-authentication
 
 [To be planned in more detail]
 
-v1 scope: ACP only but make sure to design interface that make it possible to provide OpenCode implementation or User-provided OpenAI-compatible API key later.
+v1 scope: ACP only but make sure to design interface that make it possible to provide OpenCode implementation.
 
+This stage implements Chat interfaces and Chat Session features.
+
+## v1.1
+
+[To be planned in more detail]
+
+This stage implements Git operation and diff view.
