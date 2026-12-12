@@ -73,7 +73,7 @@ An order can have multiple chat sessions, for instance if user needs to reset co
 
 After order is done, user can open PR (GitHub), MR (GitLab), or merge directly to a preferred default branch (provided no merge conflicts), which then user can mark the order to any of finished state, freeing the bench and some other task can reuse this bench.
 
-An order can be paused. Paused item still occupy the bench and cannot be released.
+An order can be paused. Paused item still occupy the bench and cannot be released; pausing is intended for work waiting on something external, such as review, so the bench is ready when work resumes.
 
 ### Terminology
 
@@ -99,7 +99,7 @@ Setup asks for
 - Worktree preparation script
 - TODO: once i have more ideas
 
-Setup MUST validate existance of default branch.
+Setup MUST validate existence of the default branch. A remote default follows the same rule as Order Start: fetch is best-effort, and setup fails only when the remote-tracking ref is absent locally.
 
 #### Kitchen manager
 
@@ -207,7 +207,7 @@ Paused Order
 
 Order creation asks for the title, optional description, and a checkbox "Give this order a bench now."
 
-System also asks for optional field: orders dependencies (order(s) that must be done before this item).
+System also asks for optional field: orders dependencies (order(s) that must be done before this item). Dependencies are scheduling-only: they block Start but do not choose the base branch, which is always selected explicitly at Start. Keeping dependencies out of branch selection means starting, pausing, or finishing one order never changes another order's base; inherited bases are described in Far future vision.
 
 This creates a planned order. If the checkbox is ticked, it does "Order Start" immedietely after creation.
 
@@ -217,7 +217,7 @@ If waiting order depends on no cooking or waiting order, system default to base 
 
 System does not allow starting a waiting order if does not match condition above.
 
-System refuses to start if used workbench is at the maximum count.
+System refuses to start if the kitchen is at the maximum bench count. A planned order can still be created at the limit; only Start is refused.
 
 Note: UI/UX on planned item and order creation should reflect this logic above too (ie. should it be split button, should button be disabled)
 
@@ -324,11 +324,11 @@ Example:
 - #14 հеⅼⅼо ԝо𝗋ⅼԁ -> `codekitchen/014` # character lookalike are not treated as regular english characters
 - #15 สวัสดี -> `codekitchen/015` # foreign language are not regular english characters
 
-Order branch cannot be deleted or unlinked while order is active.
+Order branch cannot be deleted or unlinked while the order is cooking (Active or Paused).
 
-Order branch does not have tracking set. Like when creating a branch from VSCode. This avoid `git push` unintentionally push to tracking branch instead of remote.
+Order branch does not have tracking (upstream) set, like a branch created from VSCode. CodeKitchen creates it with `git checkout --no-track -b <branch> <base>`, so `git push` cannot inherit the base branch's upstream and accidentally target the base.
 
-CodeKitchen can create the branch `git checkout --no-track -b` where base branch is from the user selected base branch. If `mr` CLI is installed, it must set the base via `mr base set <ref> --no-fetch` after its own fetch, not by writing `mr-base` itself.
+If `mr` CLI is installed, CodeKitchen must set the base via `mr base set <ref> --no-fetch` after its own fetch, not by writing `mr-base` itself.
 
 #### mr and mr-diff CLI integration
 
@@ -336,7 +336,7 @@ CodeKitchen can create the branch `git checkout --no-track -b` where base branch
 
 Learn more: `/mnt/Data/Codes/utilities/`
 
-If they are installed, `mr base` is set to correct base branch after branch is created. This allows `mr-diff` reports to be correct.
+If they are installed, `mr base` is set to correct base branch after branch is created. This allows `mr-diff` reports to be correct. `mr`/`mr-diff` are optional: when they are missing, merge-to-base is disabled and the rest of CodeKitchen works, preserving the self-contained-except-`git` requirement.
 
 ### Git, Branches, Benches, and Worktrees Ownership
 
@@ -402,7 +402,7 @@ do what makes sense if I didn't cover anything
 
 ### Worktree and storage location
 
-By default, local configuration and database will be stored in `~/.codekitchen` folder and worktrees will be created under `~/.codekitchen/worktrees`. Worktree location can be overridden by user setting or configuration.
+By default, local configuration and database will be stored in `~/.codekitchen` folder and benches (the managed worktrees) will be created under `~/.codekitchen/benches`. Bench location can be overridden by user setting or configuration.
 
 ```
 ~/.codekitchen
@@ -421,7 +421,7 @@ By default, local configuration and database will be stored in `~/.codekitchen` 
 
 Kitchens have separate database store and ids are scoped to each kitechen. Two different kitchens can have same order id and same bench id.
 
-Order and bench ids are monotonically numbering. Do not reuse ids from finished orders or released worktrees.
+Order and bench ids are monotonically numbering. Do not reuse ids from finished orders or released worktrees. They come from a monotonic sequence (SQLite `AUTOINCREMENT` or an explicit counter), not from the current maximum row, which can be reused after deletion.
 
 Each order records the base ref selected when it starts (`base_ref`) in the kitchen database. This is the source of truth for branch ancestry, cleanup protection, and later retargeting. The `mr-base` file is only a mirror for the `mr` CLI and may be missing (`mr` not installed) or stale (bench reused).
 
@@ -438,28 +438,35 @@ Default maximum bench count per kitchen: 20 benches.
 
 Each kitchen can configure a different default depending on their needs.
 
-Benches are created on demand if a new order does not have a bench to work on unless it hit the limit. Warning can be shown as the indicator on the "Benches" tab.
+Benches are created on demand if a new order does not have a bench to work on unless it hits the limit. Warning is shown as an indicator on the "Benches" tab.
 
-These limites are there to prevent accidentally eating up all disk spaces.
+The limits are deliberately high. Work waiting for review, such as an open MR, stays Paused and keeps its bench, and better worktree management is expected to increase the number of benches in use rather than decrease it. The board keeps that manageable; the cap is a disk safety valve, not a productivity target. The warning is advisory; the maximum refuses to start another order. The limits count benches owned by CodeKitchen, not the user's other worktrees.
 
 #### Bench initialization and reuse
 
-The user provided script during setup is run after bench is initialized or reused. The script must be idempotent and it may be run on good worktree or run on reusing old worktree. Advised that script run on reusing worktree to be fast. (ie. don't use `npm ci` and use `npm install`). Advised to clean up any ignored files that could cause other side effects. - These recommendation can be in the dialog.
+The user provided script runs after a bench is initialized or reused. It must be idempotent and must work on both a new worktree and a reused one. Reused benches are expected to be fast, so prefer incremental installs (`npm install`) over clean installs (`npm ci`).
 
-CodeKitchen will NOT remove git ignored files. If user wishes to remove ignored files and start fresh, they can put `git clean -fdx` as part of their script.
+Bench hygiene belongs to the script. CodeKitchen cannot tell which ignored files are order-specific and which are reusable caches, so it never removes ignored files. A script that wants a clean slate can run `git clean -fdx`. These recommendations belong in the setup dialog.
+
+A bench released by serve or abandon is expected to be clean, but that is a point-in-time check. If it is found dirty when it is next used, CodeKitchen marks it dirty and refuses to use it until the cause is resolved; it never resets based on the earlier check alone.
 
 ### Git operations page for order: view diff, stage, commit, push, and publish
 
 A diff view to show user what files have been changed. User can stage and unstage sections, files. and make commits and push.
 
-User can also publish MRs and PRs.
+User can also publish MRs and PRs. Publishing does not transition the order; it stays cooking until the user marks it served or abandoned.
 
 User in this page can merge to base branch and serve.
 - Requires my `mr` and `mr-diff` CLI (check for `mr-diff` CLI existence to confirm it's my `mr` CLI and not the popular one)
-- Runs `mr merge` (rebase the order branch onto the base, then squash into the base) with `--no-fetch` after CodeKitchen performs its own fetch when the base is remote. `--no-fetch` keeps the offline behavior of Order Start. CodeKitchen passes `--no-push` by default so `mr`'s `merge.push=auto` does not push a protected remote base; pushing is an explicit user choice.
+- CodeKitchen delegates the merge to `mr` instead of reimplementing rebase and squash, so the behavior matches the CLI the user already uses. It runs `mr merge` from the order's bench with `--squash` and an explicit `-m` message. The explicit message is required because `mr` prompts for a squash message when stdin is a terminal, which CodeKitchen cannot host; pinning `--squash` keeps the result independent of the user's `merge.strategy`.
+- `--no-fetch` is passed after CodeKitchen performs its own fetch when the base is remote. This keeps the offline behavior of Order Start.
+- `--no-push` is passed so `mr`'s `merge.push=auto` does not push a protected remote base; pushing is an explicit user choice.
 - CodeKitchen runs its own clean check (including untracked files) first. The base branch must have a local branch checked out in a clean, idle worktree (for a remote base such as `origin/main`, that is the local `main`). If not, disable the action and explain what is missing.
+- The order's bench must be idle. CodeKitchen refuses to start a merge while a chat session is working, because the session can write during the rebase.
+- The order stays cooking until the merge succeeds. A failed merge never marks it served; the user resolves the conflict while the order is still active.
 - If there are errors (likely conflict), stop and show the command's output verbatim; never auto-reset either worktree. A rebase conflict is resolved in the order's bench; a squash conflict is resolved in the base worktree, using the recovery commands `mr` prints.
 - Known edge case: the squash can conflict in the base worktree even after the rebase in the order's bench succeeded; treat both as the same "stop and show recovery steps" flow.
+- On success, `mr merge` resets the order branch to the base; the original commits are squashed into the base, so the served branch has no unique commits. The branch stays owned by CodeKitchen and is not deleted by the merge; removal is an explicit Logbook action.
 
 Whenever there are no changes locally, there is also a "Mark as served" option - usually used when PRs or MRs are merged. Optionally, a "[trash] Abandon order" is also here.
 
@@ -472,6 +479,8 @@ Every 7 days, the system will ask for cleaning up if the bench count or stale br
 Cleanup process will advise
 - Prune unused bench down to the count warning
 - Delete stale branches: branches of finished orders that are not checked out in any worktree, are not the recorded `base_ref` of any unfinished order, and are not referenced by any worktree's `mr base`
+
+Staleness uses the order's finished state rather than checking whether the branch was merged: CodeKitchen trusts serve and abandon (see Out of scope). Cleanup is advisory; CodeKitchen deletes a branch only on explicit confirmation.
 
 ### Only one instance of CodeKitchen open
 
@@ -514,6 +523,17 @@ A few most important things
 4. Tests: BE / IO / Storage / External system should have tests. Mock as necessary. Integration tests are good for communication with database and ensure queries are correct.
 5. Note that the app must be self contained and we don't ask user to install any additional software except `git`. In the way that if I go and `git clone` and `dotnet run` on the other machine with .NET 11 SDK and `git` installed, it should work without additional software installation.
 
+### State and recovery
+
+BE is stateless per request; durable state lives in SQLite. Two things need to be persisted beyond the entities themselves:
+
+- Bench state: available, preparing, ready, occupied, dirty.
+- An operation record for anything long-running (bench activation, setup script, merge): written before work starts, with its log tail and outcome.
+
+On kitchen open, operations still marked running are reported as interrupted and reconciled against `git worktree list --porcelain` and branch existence. Activation is idempotent and resumable: a failure leaves the order Planned and the bench repairable, never a half-active order. Git mutations run as serialized, non-cancellable operations; cancellation is not exposed for them.
+
+Checks are point-in-time, not continuous invariants: a failed check is a normal error, and any destructive reset re-checks immediately before acting and asks for confirmation. This is what keeps the database and the filesystem from drifting.
+
 My own preference that I'll force onto this project:
 - use Uno Platform
 - use QuickMarkup (see UnoVibe for how they are used). It gives Vue/Reactive style working directly in C#
@@ -524,6 +544,8 @@ You may pick:
 ## v0: Task and worktree manager
 
 Start with being order and bench manager.
+
+v0 is local-only: CodeKitchen manages orders and benches, while commit, push, PR/MR, and review happen in the user's editor or terminal.
 
 Out of scope of v0:
 - "Far future vision" does not apply (except architechture should be properly designed with interface and stuff I recommend earlier)
