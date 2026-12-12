@@ -201,10 +201,8 @@ Paused Order
   - Open in Editor
   - Open in File Manager
 - Start button split button dropdown is "Start from different base branch"
-- Review changes is the default option (meaning: mark as done). Other options on the split button are
+- Review changes is the default option. Other options on the split button are
   - [trash] Abandon
-
-Unlike "Serve"/"Merge to `<branch name>`","[trash] Abandon," Open PR and Open MR do not transition state.
 
 ##### Order Creation
 
@@ -216,15 +214,13 @@ This creates a planned order. If the checkbox is ticked, it does "Order Start" i
 
 ##### Order Start
 
-If waiting order depends on no cooking or waiting order, system default to base on default branch if user click the button, and asks with a dialog for base branch if user click
-
-If waiting order depends on 1 cooking order and no other cooking or waiting order, system show confirm dialog stating that it will use the base branch of the cooking order and show its name.
+If waiting order depends on no cooking or waiting order, system default to base on default branch if user click the button, and asks with a dialog for base branch if user click.
 
 System does not allow starting a waiting order if does not match both above conditions.
 
 Note: UI/UX on planned item and order creation should reflect this logic above too (ie. should it be split button, should button be disabled)
 
-If base branch is a remote branch, `git fetch` runs first. If failed due to network unavaliable, it continues anyway. Only error if the base branch does not exist. (Previous step SHOULD validate beforehand)
+Validate that branch does not exist if it is local branch. If base branch is a remote branch, `git fetch <remote> <branch>` runs first. If failed due to network unavaliable, it continues anyway if `<remote>/<branch>` exists locally, but fails if it does not. 
 
 #### Order page
 
@@ -375,11 +371,13 @@ Ensuring that bench is actually avaliable and exists on disk and order's bench i
 
 #### Transition from cooking states to any of finished states
 
-On the same bench, before transitioning to any of finished states, bench must contain the assigned git branch (rejects different checkout branch, working tree in middle of rebase or cherry-pick, for instance) and contains no uncommited work (no staged and untracked files).
+On the same bench, before transitioning to any of finished states, bench must contain the assigned git branch (rejects different checkout branch, working tree in middle of rebase or cherry-pick, for instance) and contains no uncommited work (`git status --porcelain --untracked-files=normal` empty).
+
+Served and abandoned order assumes that branches and changes are releasable and is no longer in use. User should only serve or abandon if and only if their work is complete/abandoned and they no longer need the content in that branch. For example, changes are merged on GitLab/GitHub, or locally.
 
 ##### Transition from abandon state
 
-Transition from abandoned state may ask for confirmation from user to discard working tree changes and any states on the worktree.
+Transition from abandoned state asks confirmation from user to discard working tree changes and any states on the worktree.
 
 Reset working tree changes. Then, (unlikely but if there is really the case) if worktree is very broken that giving new branch in the future will not be possible, ask for additional confirmation to discard bench.
 
@@ -442,7 +440,8 @@ A diff view to show user what files have been changed. User can stage and unstag
 User can also publish MRs and PRs.
 
 User in this page can merge to base branch and serve.
-- This option rebases the branch on top of base branch, squashes the changes, and add the commit to the other branch. If base branch is a remote branch, push. If there are conflicts during rebase, stop and report to user. This option is only avaliable if base branch is checked out. Optional improvement: to take a bench to do merging 
+- Requires my `mr` and `mr-diff` CLI (check for `mr-diff` CLI existance to confirm it's my `mr` CLI and not the popular one)
+- Runs `mr merge` which rebases the branch on top of base branch, squashes the changes, and add the commit to the other branch. If there are errors (likely conflict), stop and report user to resolve error/resolve conflict. They can go abort rebase if they want to.
 
 Whenever there are no changes locally, there is also a "Mark as served" option - usually used when PRs or MRs are merged. Optionally, a "[trash] Abandon order" is also here.
 
@@ -456,13 +455,18 @@ Cleanup process will advise
 - Prune unused bench down to the count warning
 - Delete stale branches that is not checked out to any worktrees
 
-### Only once instance of CodeKitchen open
+### Only one instance of CodeKitchen open
 
 Resolve the opened folder with `git rev-parse --git-common-dir` (realpath), so a subfolder, a symlink, or an existing worktree maps to the same kitchen. Then enforce one active instance per kitchen (lock file or focus-existing-window). Otherwise two windows each "own" the same benches, both write the DB, and the ownership model is fiction. Cheap now, painful later.
 
 ### Far future vision
 
 User-provided OpenAI-compatible API key and CodeKitchen owned agent loop.
+
+If waiting order depends on exactly 1 order, and that order is in cooking state, system show confirm dialog stating that it will use the base branch of the cooking order and show its name.
+- Idea: use my `mr` CLI semantics for `mr merge`, `mr rebase --onto <new base branch>`, etc.
+- Blocked by the fact that having to rebase MR after the cooking order is merged or served. And needing to know new base branch. Confusing UX
+- Workaround: create with explicit base branch and manage themselves.
 
 Remote Kitchen - operations are done on the server side.
 
@@ -475,7 +479,8 @@ These are intentionally out of scope.
 - Releasing or deleting a bench that has a working order assigned to from CodeKitchen UI - Working order is still working and we cannot throw that away. Especially if it has uncommitted changes. User should decide to abandon or serve the order first, then a bench can be deleted.
 - Paused order not getting cleaned up automatically - same as above reasoning. If it has work pending, we should not delete it.
 - Paused order causing bench starvation - Paused orders are still in order board so it will remain visible until it's completed, therefore it is not hard to miss paused orders that are taking up benches.
-- Restricting to only one session running per order - one session could be doing the writes and others are not readonly and it would work fine in most case. We assume that user understands implication of running two sessions in the same benches - they shouldn't if it's a write, as I imagine it's a problem with Cursor agent window too, not just CodeKitchen quirks.
+- Restricting to only one session running per order - one session could be doing the writes and others are readonly and it would work fine in most case. We assume that user understands implication of running two sessions in the same benches - they shouldn't if it's a write, as I imagine it's a problem with Cursor agent window too, not just CodeKitchen quirks.
+- Served and abandoned order assumes that branches and changes are releasable and is no longer in use. CodeKitchen will not check if the branches are merged or not yet. - If user mark something as done or cancelled, we listen to them is the easiest solution. Start checking are hard to implement and also block the user and makes they feel like they aren't trusted by the status that they provide. Serving and Abandoning are their signals to say that they are done with the work.
 
 ## Architechture
 
@@ -507,7 +512,7 @@ Out of scope of v0:
 - AI and Chat features
 - Pausing
 - Restoring finished orders
-- Order description: title only
+- No order description
 - Order dependencies (must be done after)
 - SHOULD NOT violation recovery - all cases can be "Error or undefined behavior"
 - GitLab/GitHub integration - do not open PR/MR
