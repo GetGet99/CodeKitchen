@@ -30,16 +30,29 @@ namespace CodeKitchen.FE.Features.Benches.Components;
                     <TextBlock Visibility=`Vis(Bench.Diagnostic is not null)`
                                Text=`Bench.Diagnostic` TextWrapping=Wrap />
                 </StackPanel>
-                <WrapPanel Grid.Column=2 HorizontalAlignment=Right VerticalAlignment=Center>
+                <StackPanel Grid.Column=2 Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
+                            HorizontalAlignment=Right VerticalAlignment=Center>
                     <Button Content="Recheck" AutomationProperties.AutomationId=`$"BenchRecheck_{Bench.Number}"`
                             @Click+=`await RequestRecheckAsync()` />
-                    <Button Visibility=`Vis(Bench.State == BenchState.Available)` Content="Delete"
-                            AutomationProperties.AutomationId=`$"BenchDelete_{Bench.Number}"`
-                            @Click+=`await RequestRemoveAsync()` />
-                    <Button Visibility=`Vis(Bench.State == BenchState.Available)` Content="Release ownership"
-                            AutomationProperties.AutomationId=`$"BenchRelease_{Bench.Number}"`
-                            @Click+=`await RequestReleaseAsync()` />
-                </WrapPanel>
+                    if (`Bench.State == BenchState.Available`) {
+                        <Button Padding=`KitchenMetrics.IconActionPadding`
+                                ToolTipService.ToolTip="More bench actions"
+                                AutomationProperties.Name="More bench actions"
+                                AutomationProperties.AutomationId=`$"BenchMore_{Bench.Number}"`
+                                Flyout=benchActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                            <MenuFlyoutItem Text="Delete"
+                                            Icon=<SymbolIcon Symbol=Delete />
+                                            AutomationProperties.AutomationId=`$"BenchDelete_{Bench.Number}"`
+                                            @Click+=`await RequestRemoveAsync()` />
+                            <MenuFlyoutItem Text="Release ownership"
+                                            Icon=<SymbolIcon Symbol=UnPin />
+                                            AutomationProperties.AutomationId=`$"BenchRelease_{Bench.Number}"`
+                                            @Click+=`await RequestReleaseAsync()` />
+                        </MenuFlyout>>
+                            <SymbolIcon Symbol=More />
+                        </Button>
+                    }
+                </StackPanel>
             </Grid>
             <Border Height=1 Background=`theme.Divider.Value` />
         </StackPanel>

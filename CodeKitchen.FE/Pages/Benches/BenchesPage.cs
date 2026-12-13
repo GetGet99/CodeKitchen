@@ -5,50 +5,52 @@ namespace CodeKitchen.FE.Pages.Benches;
 
 [QuickMarkup("""
     <root>
-        <StackPanel Spacing=`KitchenMetrics.SectionGap`>
-            <PageHeading Title="Benches" Description="Health, capacity, and ownership for this kitchen." />
-            <InlineError Message=`ErrorMessage ?? ""` Visibility=`Vis(ErrorMessage is not null)` />
-            <Button Content="Retry" AutomationProperties.AutomationId="BenchesRetry"
-                    HorizontalAlignment=Left Visibility=`Vis(ErrorMessage is not null)`
-                    @Click+=`await RetryAsync()` />
-            <LoadingState Label="Loading benches…" IsActive=`IsLoading`
-                          Visibility=`Vis(IsLoading)` />
-            if (`Capacity is not null`) {
-                <CapacitySummary Capacity=`Capacity!` />
-            }
-            if (`RemovalResults.Count > 0`) {
-                <StackPanel Spacing=`KitchenMetrics.InlineGap`
-                            AutomationProperties.Name="Unused bench removal results">
-                    <SectionHeading Title="Unused bench removal results" />
-                    foreach (BenchRemovalResult result in `RemovalResults`; `result.BenchNumber`) {
-                        <StatusLabel Label=`RemovalText(result)` Tone=`RemovalTone(result)`
-                                     Icon=`result.Removed ? Symbol.CheckMark : Symbol.Cancel` />
+        <Grid>
+            <StackPanel Spacing=`KitchenMetrics.SectionGap`>
+                <PageHeading Title="Benches" Description="Health, capacity, and ownership for this kitchen." />
+                <InlineError Message=`ErrorMessage ?? ""` Visibility=`Vis(ErrorMessage is not null)` />
+                <Button Content="Retry" AutomationProperties.AutomationId="BenchesRetry"
+                        HorizontalAlignment=Left Visibility=`Vis(ErrorMessage is not null)`
+                        @Click+=`await RetryAsync()` />
+                <LoadingState Label="Loading benches…" IsActive=`IsLoading`
+                              Visibility=`Vis(IsLoading)` />
+                if (`Capacity is not null`) {
+                    <CapacitySummary Capacity=`Capacity!` />
+                }
+                if (`RemovalResults.Count > 0`) {
+                    <StackPanel Spacing=`KitchenMetrics.InlineGap`
+                                AutomationProperties.Name="Unused bench removal results">
+                        <SectionHeading Title="Unused bench removal results" />
+                        foreach (BenchRemovalResult result in `RemovalResults`; `result.BenchNumber`) {
+                            <StatusLabel Label=`RemovalText(result)` Tone=`RemovalTone(result)`
+                                         Icon=`result.Removed ? Symbol.CheckMark : Symbol.Cancel` />
+                        }
+                    </StackPanel>
+                }
+                <InlineError Message=`ActionError ?? ""` Visibility=`Vis(ActionError is not null)` />
+                <EmptyState Title="No benches yet" Message="A bench is created when an order starts."
+                            Visibility=`Vis(Benches.Count == 0 && !IsLoading && ErrorMessage is null)` />
+                <StackPanel Spacing=`KitchenMetrics.CompactGap`>
+                    foreach (BenchInfo bench in `Benches`; `bench.Number`) {
+                        <BenchRow Bench=`bench`
+                                  OpenOrderRequested+=`OpenOrderAsync`
+                                  RecheckRequested+=`RecheckAsync`
+                                  RemoveRequested+=`RequestRemovalAsync`
+                                  ReleaseOwnershipRequested+=`RequestReleaseAsync` />
                     }
                 </StackPanel>
-            }
-            <InlineError Message=`ActionError ?? ""` Visibility=`Vis(ActionError is not null)` />
-            <EmptyState Title="No benches yet" Message="A bench is created when an order starts."
-                        Visibility=`Vis(Benches.Count == 0 && !IsLoading && ErrorMessage is null)` />
-            <StackPanel Spacing=`KitchenMetrics.CompactGap`>
-                foreach (BenchInfo bench in `Benches`; `bench.Number`) {
-                    <BenchRow Bench=`bench`
-                              OpenOrderRequested+=`OpenOrderAsync`
-                              RecheckRequested+=`RecheckAsync`
-                              RemoveRequested+=`RequestRemovalAsync`
-                              ReleaseOwnershipRequested+=`RequestReleaseAsync` />
-                }
+                <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`
+                            VerticalAlignment=Center>
+                    <Button Content="Remove unused benches" AutomationProperties.AutomationId="RemoveUnused"
+                            IsEnabled=`!IsRemovingAll`
+                            @Click+=`await RemoveUnusedAsync()` />
+                    <ProgressRing IsActive=`IsRemovingAll`
+                                  Width=`KitchenMetrics.ProgressIndicatorSize`
+                                  Height=`KitchenMetrics.ProgressIndicatorSize`
+                                  AutomationProperties.Name="Removing unused benches" />
+                </StackPanel>
             </StackPanel>
-            <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`
-                        VerticalAlignment=Center>
-                <Button Content="Remove unused benches" AutomationProperties.AutomationId="RemoveUnused"
-                        IsEnabled=`!IsRemovingAll`
-                        @Click+=`await RemoveUnusedAsync()` />
-                <ProgressRing IsActive=`IsRemovingAll`
-                              Width=`KitchenMetrics.ProgressIndicatorSize`
-                              Height=`KitchenMetrics.ProgressIndicatorSize`
-                              AutomationProperties.Name="Removing unused benches" />
-            </StackPanel>
-        </StackPanel>
+        </Grid>
     </root>
     """)]
 public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>

@@ -8,6 +8,7 @@ namespace CodeKitchen.FE.Features.Orders.Components;
     <root>
         <Border MinWidth=`KitchenMetrics.OrderCardMinWidth`
                 MaxWidth=`KitchenMetrics.OrderCardMaxWidth`
+                Margin=`new Thickness(0,0,KitchenMetrics.OrderCardGap,KitchenMetrics.OrderCardGap)`
                 CornerRadius=`KitchenMetrics.InformationCornerRadius`
                 Background=`theme.InformationSurface.Value`
                 BorderBrush=`theme.InformationStroke.Value` BorderThickness=1
@@ -23,25 +24,12 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                                Text=`Card.BranchName` TextTrimming=CharacterEllipsis
                                Foreground=`theme.SecondaryText.Value` />
                 </StackPanel>
-                <WrapPanel>
-                    <IconActionButton Icon=`Symbol.View` ToolTip="View order details"
+                <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`>
+                    <IconActionButton Icon=`Symbol.View` IconSize=`KitchenMetrics.CompactIconSize`
+                                      ToolTip="View order details"
                                       AccessibleName="View order details"
                                       AutomationId=`$"CardOpen_{Card.Number}"`
                                       Invoked+=`RequestOpenAsync` />
-                    if (`Card.Bench is not null`) {
-                        <IconActionButton Icon=`Symbol.Code` ToolTip="Open bench in editor"
-                                          AccessibleName="Open bench in editor"
-                                          AutomationId=`$"CardEditor_{Card.Number}"`
-                                          Invoked+=`RequestEditorAsync` />
-                        <IconActionButton Icon=`Symbol.OpenLocal` ToolTip="Open bench in file manager"
-                                          AccessibleName="Open bench in file manager"
-                                          AutomationId=`$"CardFileManager_{Card.Number}"`
-                                          Invoked+=`RequestFileManagerAsync` />
-                        <IconActionButton Icon=`Symbol.Terminal` ToolTip="Open bench in terminal"
-                                          AccessibleName="Open bench in terminal"
-                                          AutomationId=`$"CardTerminal_{Card.Number}"`
-                                          Invoked+=`RequestTerminalAsync` />
-                    }
                     <SplitButton AutomationProperties.Name="Mark as served"
                                  AutomationProperties.AutomationId=`$"CardServe_{Card.Number}"`
                                  IsEnabled=`Card.Bench?.Health == BenchHealth.Ok`
@@ -52,13 +40,36 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                                         AutomationProperties.AutomationId=`$"CardAbandon_{Card.Number}"`
                                         @Click+=`await RequestAbandonAsync()` />
                     </MenuFlyout>>
-                        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.InlineGap`
+                        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.IconTextGap`
                                     VerticalAlignment=Center>
-                            <SymbolIcon Symbol=Accept />
+                            <SymbolGlyph Symbol=Accept FontSize=`KitchenMetrics.CompactIconSize`
+                                         VerticalAlignment=Center />
                             <TextBlock Text="Serve" VerticalAlignment=Center />
                         </StackPanel>
                     </SplitButton>
-                </WrapPanel>
+                    <Button Visibility=`Vis(Card.Bench is not null)`
+                            Padding=`KitchenMetrics.IconActionPadding`
+                            ToolTipService.ToolTip="More workspace actions"
+                            AutomationProperties.Name="More workspace actions"
+                            AutomationProperties.AutomationId=`$"CardMore_{Card.Number}"`
+                            Flyout=moreActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                        <MenuFlyoutItem Text="Open in editor"
+                                        Icon=<SymbolIcon Symbol=Edit />
+                                        AutomationProperties.AutomationId=`$"CardEditor_{Card.Number}"`
+                                        @Click+=`await RequestEditorAsync()` />
+                        <MenuFlyoutItem Text="Open in file manager"
+                                        Icon=<SymbolIcon Symbol=OpenLocal />
+                                        AutomationProperties.AutomationId=`$"CardFileManager_{Card.Number}"`
+                                        @Click+=`await RequestFileManagerAsync()` />
+                        <MenuFlyoutItem Text="Open in terminal"
+                                        Icon=<SymbolIcon Symbol=`Symbol.Terminal` />
+                                        AutomationProperties.AutomationId=`$"CardTerminal_{Card.Number}"`
+                                        @Click+=`await RequestTerminalAsync()` />
+                    </MenuFlyout>>
+                        <SymbolGlyph Symbol=More FontSize=`KitchenMetrics.CompactIconSize`
+                                     VerticalAlignment=Center />
+                    </Button>
+                </StackPanel>
             </StackPanel>
         </Border>
     </root>

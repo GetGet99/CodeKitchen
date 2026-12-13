@@ -117,13 +117,16 @@ design scale in device-independent pixels and may be adjusted during visual revi
 | Token | Initial value | Use |
 | --- | ---: | --- |
 | `InlineGap` | 4 | Icon-to-label or tightly grouped content |
+| `IconTextGap` | 8 | Separation between an icon and its text label |
 | `CompactGap` | 8 | Compact controls and metadata |
+| `CompactIconSize` | 16 | Compact inline action and status icons |
 | `ControlGap` | 12 | Related form controls and row content |
 | `CardInset` | 16 | Information-group interior |
+| `OrderCardGap` | 16 | Separation between order cards |
 | `SectionGap` | 24 | Separation between major page sections |
 | `PageInset` | 24 | Main page content inset |
 | `LargeSectionGap` | 32 | Major content-group separation |
-| `IconActionHitTarget` | 32 | Minimum icon-action width and height |
+| `IconActionPadding` | 5 | Padding on each side of icon-only actions |
 | `PageTitleSize` | 28 | Page title |
 | `SectionTitleSize` | 18 | Section title |
 
@@ -159,15 +162,17 @@ Components use `@Click+=` or equivalent event wiring and never capture feature A
 | `EmptyState` | Required title and supporting message. Presentation only; no page-specific action. |
 | `LoadingState` | Required accessible label and active state. Uses the native `ProgressRing`. |
 | `InlineError` | Required user-facing message; optional detail is absent when null. Does not toast. |
-| `IconActionButton` | Required symbol, tooltip, accessible name, and automation ID; raises an action event. |
+| `IconActionButton` | Required symbol, size, tooltip, accessible name, and automation ID; raises an action event. |
 | `StatusLabel` | Required label and semantic tone; includes visible text and an accessible name. |
 
 `PageHeading`, `SectionHeading`, `EmptyState`, and `LoadingState` are created only where at least
 one real screen uses the pattern. Do not add a general content-slot or templating framework.
 
-`IconActionButton` uses the native `Button` control and a built-in `SymbolIcon` or `FontIcon`. Its
-minimum hit target is `KitchenMetrics.IconActionHitTarget`. It must have a keyboard path, tooltip,
-accessible name, and stable automation ID. It does not implement launch behavior itself.
+`SymbolGlyph` renders a built-in symbol as a `FontIcon` at its requested font size.
+`IconActionButton` uses it within the native `Button` control and applies
+`KitchenMetrics.IconActionPadding`. Do not constrain the button's width or height. It must have a
+keyboard path, tooltip, accessible name, and stable automation ID. It does not implement launch
+behavior itself.
 
 `StatusLabel` is a presentation primitive. Enum-to-label, icon, and tone mapping stays in a
 feature-specific adapter such as `OrderStatusLabel` or `BenchHealthLabel`.

@@ -17,9 +17,10 @@ public enum StatusTone
     required StatusTone Tone;
     required Symbol Icon;
     <root>
-        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.InlineGap`
+        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.IconTextGap`
                     AutomationProperties.Name=`Label`>
-            <SymbolIcon Symbol=`Icon` Foreground=`ToneBrush(Tone)` />
+            <SymbolGlyph Symbol=`Icon` FontSize=`KitchenMetrics.CompactIconSize`
+                         VerticalAlignment=Center Foreground=`ToneBrush(Tone)` />
             <TextBlock Text=`Label` Foreground=`ToneBrush(Tone)`
                        VerticalAlignment=Center />
         </StackPanel>

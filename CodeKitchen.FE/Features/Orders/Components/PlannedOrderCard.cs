@@ -9,6 +9,7 @@ namespace CodeKitchen.FE.Features.Orders.Components;
     <root>
         <Border MinWidth=`KitchenMetrics.OrderCardMinWidth`
                 MaxWidth=`KitchenMetrics.OrderCardMaxWidth`
+                Margin=`new Thickness(0,0,KitchenMetrics.OrderCardGap,KitchenMetrics.OrderCardGap)`
                 CornerRadius=`KitchenMetrics.InformationCornerRadius`
                 Background=`theme.InformationSurface.Value`
                 BorderBrush=`theme.InformationStroke.Value` BorderThickness=1
@@ -19,8 +20,9 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                            FontWeight=`FontWeights.SemiBold` TextWrapping=Wrap
                            MaxLines=2 TextTrimming=CharacterEllipsis
                            Margin=`new Thickness(0,KitchenMetrics.ControlGap,0,KitchenMetrics.ControlGap)` />
-                <WrapPanel>
-                    <IconActionButton Icon=`Symbol.View` ToolTip="View order details"
+                <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`>
+                    <IconActionButton Icon=`Symbol.View` IconSize=`KitchenMetrics.CompactIconSize`
+                                      ToolTip="View order details"
                                       AccessibleName="View order details"
                                       AutomationId=`$"CardOpen_{Card.Number}"`
                                       Invoked+=`RequestOpenAsync` />
@@ -34,15 +36,27 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                                         AutomationProperties.AutomationId=`$"CardStartBase_{Card.Number}"`
                                         @Click+=`await RequestStartWithBaseAsync()` />
                     </MenuFlyout>>
-                        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.InlineGap`
+                        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.IconTextGap`
                                     VerticalAlignment=Center>
-                            <SymbolIcon Symbol=Play />
+                            <SymbolGlyph Symbol=Play FontSize=`KitchenMetrics.CompactIconSize`
+                                         VerticalAlignment=Center />
                             <TextBlock Text="Start" VerticalAlignment=Center />
                         </StackPanel>
                     </SplitButton>
-                    <Button Content="Abandon" AutomationProperties.AutomationId=`$"CardAbandonPlanned_{Card.Number}"`
-                            @Click+=`await RequestAbandonAsync()` />
-                </WrapPanel>
+                    <Button Padding=`KitchenMetrics.IconActionPadding`
+                            ToolTipService.ToolTip="More order actions"
+                            AutomationProperties.Name="More order actions"
+                            AutomationProperties.AutomationId=`$"CardMore_{Card.Number}"`
+                            Flyout=moreActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                        <MenuFlyoutItem Text="Abandon"
+                                        Icon=<SymbolIcon Symbol=Delete />
+                                        AutomationProperties.AutomationId=`$"CardAbandonPlanned_{Card.Number}"`
+                                        @Click+=`await RequestAbandonAsync()` />
+                    </MenuFlyout>>
+                        <SymbolGlyph Symbol=More FontSize=`KitchenMetrics.CompactIconSize`
+                                     VerticalAlignment=Center />
+                    </Button>
+                </StackPanel>
             </StackPanel>
         </Border>
     </root>

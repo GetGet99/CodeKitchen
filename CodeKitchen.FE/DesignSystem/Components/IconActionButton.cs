@@ -5,17 +5,17 @@ namespace CodeKitchen.FE.DesignSystem.Components;
 [QuickMarkup("""
     using CodeKitchen.FE.DesignSystem;
     required Symbol Icon;
+    required double IconSize;
     required string ToolTip;
     required string AccessibleName;
     required string AutomationId;
     <root>
-        <Button Width=`KitchenMetrics.IconActionHitTarget`
-                Height=`KitchenMetrics.IconActionHitTarget`
+        <Button Padding=`KitchenMetrics.IconActionPadding`
                 ToolTipService.ToolTip=`ToolTip`
                 AutomationProperties.Name=`AccessibleName`
                 AutomationProperties.AutomationId=`AutomationId`
                 @Click+=`await InvokeAsync()`>
-            <SymbolIcon Symbol=`Icon` />
+            <SymbolGlyph Symbol=`Icon` FontSize=`IconSize` VerticalAlignment=Center />
         </Button>
     </root>
 """)]
