@@ -38,18 +38,15 @@ step-by-step flows. When something is removed, remove every mention of it. No re
 - .NET 11; the app targets `net11.0-desktop`, libraries target `net11.0`.
 - QuickMarkup for product UI; no XAML pages.
 - SQLite through `Microsoft.Data.Sqlite`; central package management.
-- Current app project: `CodeKitchen/CodeKitchen.csproj`. Target layout renames it to
-  `CodeKitchen.FE/CodeKitchen.FE.csproj`; use whichever exists in the checkout.
+- App project: `CodeKitchen.FE/CodeKitchen.FE.csproj`.
 - Tests follow the test project layout and coverage in `high level design.md` §14.
 
 Build and run:
 
 ```bash
-dotnet build CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
-dotnet run --project CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
+dotnet build CodeKitchen.FE/CodeKitchen.FE.csproj -f net11.0-desktop
+dotnet run --project CodeKitchen.FE/CodeKitchen.FE.csproj -f net11.0-desktop
 ```
-
-After the restructure, replace the path with `CodeKitchen.FE/CodeKitchen.FE.csproj`.
 
 ## Architecture rules
 
@@ -80,7 +77,7 @@ CodeKitchen.FE -> CodeKitchen.Hosting -> adapters -> CodeKitchen.Application -> 
 - Verify with:
 
 ```bash
-dotnet publish CodeKitchen/CodeKitchen.csproj -c Release -f net11.0-desktop -r linux-x64 \
+dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-desktop -r linux-x64 \
   -p:PublishAot=true -p:TrimmerSingleWarn=false
 ```
 
