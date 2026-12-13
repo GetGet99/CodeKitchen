@@ -18,6 +18,7 @@ namespace CodeKitchen.FE.Pages;
             <ComboBox Header="Remote branches" PlaceholderText="Select a remote branch"
                       AutomationProperties.AutomationId="SetupRemoteBranches"
                       ItemsSource=`RemoteBranches`
+                      ItemTemplate=template (RemoteRef? remoteRef) { <TextBlock Text=`remoteRef?.FullName ?? ""` /> }
                       SelectionChanged+=`OnRemoteRefChanged` />
             <TextBox Header="Setup script" AcceptsReturn=true TextWrapping=Wrap MinHeight=140
                      AutomationProperties.AutomationId="SetupScript"

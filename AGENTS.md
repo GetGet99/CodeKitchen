@@ -72,6 +72,8 @@ CodeKitchen.FE -> CodeKitchen.Hosting -> adapters -> CodeKitchen.Application -> 
 - Construct object graphs with `new` or explicit factories. No `Activator.CreateInstance`,
   `Type.GetType`, `Assembly.Load`, assembly scanning, runtime code generation, or `dynamic`.
 - Use a source-generated `JsonSerializerContext`; never rely on reflection-based serialization.
+- For object-backed controls, use typed QuickMarkup `ItemTemplate=template (...)` instead of string
+  member paths such as `DisplayMemberPath`, so property access is generated at compile time.
 - Product UI is created by the composition root, not by `Frame.Navigate(Type)` or XAML type strings.
 - A dependency must be AOT-compatible. Reject packages that need reflection or runtime compilation.
 - Verify with:
