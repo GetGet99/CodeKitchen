@@ -1,42 +1,59 @@
 namespace CodeKitchen.FE.State;
 
 [QuickRefs("""
-    `ReactiveList<string>` Items = `new()`;
+    string? LatestMessage;
     """)]
 public partial class ToastsState : IDisposable, IAsyncDisposable
 {
-    private readonly CancellationTokenSource _cts = new();
-    private readonly List<Task> _pendingRemovals = [];
+    private readonly List<Task> _pendingExpirations = [];
+    private CancellationTokenSource? _expirationCts;
+    private Task? _expirationTask;
 
     public void Add(string message)
     {
-        _pendingRemovals.RemoveAll(task => task.IsCompleted);
-        Items.Add(message);
-        _pendingRemovals.Add(RemoveAfterAsync(message));
+        _pendingExpirations.RemoveAll(task => task.IsCompleted);
+        _expirationCts?.Cancel();
+        _expirationCts?.Dispose();
+        _expirationCts = new CancellationTokenSource();
+        LatestMessage = message;
+        _expirationTask = RemoveAfterAsync(message, _expirationCts.Token);
+        _pendingExpirations.Add(_expirationTask);
     }
 
-    private async Task RemoveAfterAsync(string message)
+    public void Clear()
+    {
+        _expirationCts?.Cancel();
+        LatestMessage = null;
+    }
+
+    private async Task RemoveAfterAsync(string message, CancellationToken ct)
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(4), _cts.Token);
-            Items.Remove(message);
+            await Task.Delay(TimeSpan.FromSeconds(4), ct);
+            if (LatestMessage == message)
+            {
+                LatestMessage = null;
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        _cts.Cancel();
-        await Task.WhenAll(_pendingRemovals);
-        _cts.Dispose();
+        _expirationCts?.Cancel();
+        await Task.WhenAll(_pendingExpirations);
+
+        _expirationCts?.Dispose();
+        _expirationCts = null;
     }
 
     public void Dispose()
     {
-        _cts.Cancel();
-        _cts.Dispose();
+        _expirationCts?.Cancel();
+        _expirationCts?.Dispose();
+        _expirationCts = null;
     }
 }

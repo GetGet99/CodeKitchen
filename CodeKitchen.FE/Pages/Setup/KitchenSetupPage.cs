@@ -4,37 +4,52 @@ namespace CodeKitchen.FE.Pages;
 
 [QuickMarkup("""
     <root>
-        <StackPanel Spacing=16 MaxWidth=720 @Loaded+=`await LoadOnceAsync()`>
-            <TextBlock Text="Kitchen setup" FontSize=28 FontWeight=`FontWeights.SemiBold` />
-            <TextBlock Text="Choose the default branch for orders and an optional preparation script. The script runs for every bench activation, so it must be idempotent and prefer incremental installs." TextWrapping=Wrap />
+        <StackPanel Spacing=`KitchenMetrics.SectionGap` MaxWidth=`KitchenMetrics.ContentMaxWidth`>
+            <PageHeading Title="Kitchen setup"
+                         Description="Choose the default branch and optional preparation script for this kitchen." />
+            <TextBlock Text="Choose the default branch for orders and an optional preparation script. The script runs for every bench activation, so it must be idempotent and prefer incremental installs."
+                       TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
+            <LoadingState Label="Loading kitchen setup…" IsActive=`IsLoading`
+                          Visibility=`Vis(IsLoading)` />
+            <InlineError Message=`ErrorMessage ?? ""` Visibility=`Vis(ErrorMessage is not null)` />
+            <Button Content="Retry" AutomationProperties.AutomationId="SetupRetry"
+                    HorizontalAlignment=Left Visibility=`Vis(ErrorMessage is not null)`
+                    @Click+=`await RetryAsync()` />
+            <StackPanel Spacing=`KitchenMetrics.SectionGap`
+                        Visibility=`Vis(!IsLoading && ErrorMessage is null)`>
             <AutoSuggestBox Header="Default branch" PlaceholderText="Choose or type a branch"
                             AutomationProperties.AutomationId="SetupDefaultRef"
                             Text<=>`DefaultBaseRef`
                             ItemsSource=`BranchSuggestions`
                             TextChanged+=`OnDefaultRefTextChanged`
                             SuggestionChosen+=`OnDefaultRefSuggestionChosen` />
-            <TextBlock Visibility=`Vis(SuggestedDefaultRef is not null && DefaultBaseRef.Length == 0)` Text=`$"Suggested: {SuggestedDefaultRef}"` Opacity=0.7 />
+            <TextBlock Visibility=`Vis(SuggestedDefaultRef is not null && DefaultBaseRef.Length == 0)`
+                       Text=`$"Suggested: {SuggestedDefaultRef}"` Foreground=`theme.SecondaryText.Value` />
             <TextBox Header="Setup script" AcceptsReturn=true TextWrapping=Wrap MinHeight=140
                      AutomationProperties.AutomationId="SetupScript"
                      Text<=>`SetupScript` />
-            <StackPanel Orientation=Horizontal Spacing=12>
-                <NumberBox Header="Bench warning limit" Minimum=1 Width=220
+            <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
+                <NumberBox Header="Bench warning limit" Minimum=1 Width=`KitchenMetrics.FormFieldWidth`
                            AutomationProperties.AutomationId="SetupWarningLimit"
                            Value<=>`WarningLimitValue` />
-                <NumberBox Header="Bench maximum limit" Minimum=1 Width=220
+                <NumberBox Header="Bench maximum limit" Minimum=1 Width=`KitchenMetrics.FormFieldWidth`
                            AutomationProperties.AutomationId="SetupMaxLimit"
                            Value<=>`MaxLimitValue` />
             </StackPanel>
             <TextBox Header="Bench root (optional)" PlaceholderText="~/.codekitchen/benches"
                      AutomationProperties.AutomationId="SetupBenchRoot"
                      Text<=>`BenchRoot` />
-            <TextBlock Visibility=`Vis(SaveError is not null)` Text=`SaveError` Foreground=`errorBrush` />
-            <TextBlock Visibility=`Vis(SaveSuccess is not null)` Text=`SaveSuccess` Foreground=`successBrush` />
-            <StackPanel Orientation=Horizontal Spacing=8>
+            <InlineError Message=`SaveError ?? ""` Visibility=`Vis(SaveError is not null)` />
+            <StatusLabel Label=`SaveSuccess ?? ""` Tone=`StatusTone.Success`
+                         Icon=`Symbol.CheckMark` Visibility=`Vis(SaveSuccess is not null)` />
+            <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
                 <Button Content="Save setup" AutomationProperties.AutomationId="SetupSave"
                         IsEnabled=`!IsSaving`
                         @Click+=`await SaveAsync()` />
-                <ProgressRing IsActive=`IsSaving` Width=20 Height=20 />
+                <ProgressRing IsActive=`IsSaving`
+                              Width=`KitchenMetrics.ProgressIndicatorSize`
+                              Height=`KitchenMetrics.ProgressIndicatorSize` />
+            </StackPanel>
             </StackPanel>
         </StackPanel>
     </root>
@@ -42,10 +57,8 @@ namespace CodeKitchen.FE.Pages;
 public sealed partial class KitchenSetupPage : IQuickMarkupComponent<UIElement>
 {
     private KitchenSetupState state = null!;
-    private bool _hasLoaded;
-
-    private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
-    private Brush successBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBrush"];
+    private ToastsState toasts = null!;
+    private KitchenTheme theme = KitchenTheme.Global;
 
     private string DefaultBaseRef
     {
@@ -66,6 +79,8 @@ public sealed partial class KitchenSetupPage : IQuickMarkupComponent<UIElement>
     }
 
     private bool IsSaving => state.IsSaving;
+    private bool IsLoading => state.IsLoading;
+    private string? ErrorMessage => state.ErrorMessage;
     private string? SaveError => state.SaveError;
     private string? SaveSuccess => state.SaveSuccess;
     private string? SuggestedDefaultRef => state.SuggestedDefaultRef;
@@ -113,32 +128,31 @@ public sealed partial class KitchenSetupPage : IQuickMarkupComponent<UIElement>
     }
 
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
+    public event Func<KitchenRouteRequest, Task>? NavigationRequested;
 
     [QuickMarkupConstructor]
-    private void Ctor(KitchenSetupState setupState)
+    private void Ctor(KitchenSetupState setupState, ToastsState toastState)
     {
         state = setupState;
-        Init(setupState);
+        toasts = toastState;
+        Init(setupState, toastState);
     }
 
-    private async Task LoadAsync()
-    {
-        await state.LoadAsync(CancellationToken.None);
-    }
+    public Task ActivateAsync(CancellationToken ct) => state.LoadAsync(ct);
 
-    private async Task LoadOnceAsync()
-    {
-        if (_hasLoaded)
-        {
-            return;
-        }
-
-        _hasLoaded = true;
-        await LoadAsync();
-    }
+    private Task RetryAsync() => state.LoadAsync(CancellationToken.None);
 
     private async Task SaveAsync()
     {
-        await state.SaveAsync();
+        if (await state.SaveAsync())
+        {
+            toasts.Add("Kitchen setup saved.");
+            await RequestNavigationAsync(KitchenPage.Board, null);
+        }
     }
+
+    private Task RequestNavigationAsync(KitchenPage page, long? orderNumber) =>
+        NavigationRequested is { } navigate
+            ? navigate(new KitchenRouteRequest(page, orderNumber))
+            : Task.CompletedTask;
 }

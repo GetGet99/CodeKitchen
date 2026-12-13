@@ -5,58 +5,65 @@ namespace CodeKitchen.FE.Pages;
 [QuickMarkup("""
     <root>
         <ScrollViewer>
-            <StackPanel Spacing=24 MaxWidth=720 Margin=`new Thickness(24,48,24,24)`
-                        HorizontalAlignment=Center @Loaded+=`await LoadOnceAsync()`>
-                <StackPanel Spacing=8>
-                    <TextBlock Text="Welcome to CodeKitchen" FontSize=32 FontWeight=`FontWeights.SemiBold` />
-                    <TextBlock Text="Open a local Git repository to manage its orders and benches."
-                               FontSize=16 Opacity=0.75 TextWrapping=Wrap />
+            <StackPanel Spacing=`KitchenMetrics.LargeSectionGap` MaxWidth=`KitchenMetrics.ContentMaxWidth`
+                        Margin=`new Thickness(KitchenMetrics.PageInset,48,KitchenMetrics.PageInset,KitchenMetrics.PageInset)`
+                        HorizontalAlignment=Center>
+                <StackPanel HorizontalAlignment=Center>
+                    <PageHeading Title="Welcome to CodeKitchen"
+                                 Description="Open a local Git repository to manage its orders and benches." />
                 </StackPanel>
                 <Button HorizontalAlignment=Stretch HorizontalContentAlignment=Stretch
                         Padding=`new Thickness(16,14,16,14)` IsEnabled=`!IsOpening`
                         AutomationProperties.AutomationId="PickerChooseFolder"
                         @Click+=`await ChooseFolderAsync()`>
-                    <Grid ColumnSpacing=12 ColumnDefinitions=<>
+                    <Grid ColumnSpacing=`KitchenMetrics.ControlGap` ColumnDefinitions=<>
                         <ColumnDefinition Width=Auto />
                         <ColumnDefinition />
                     </>>
                         <SymbolIcon Symbol=Folder VerticalAlignment=Center />
-                        <StackPanel Grid.Column=1 Spacing=2 VerticalAlignment=Center>
+                        <StackPanel Grid.Column=1 Spacing=`KitchenMetrics.InlineGap` VerticalAlignment=Center>
                             <TextBlock Text="Choose repository folder" FontSize=16
                                        FontWeight=`FontWeights.SemiBold` />
-                            <TextBlock Text="Browse to a repository on this computer" Opacity=0.75 />
+                            <TextBlock Text="Browse to a repository on this computer"
+                                       Foreground=`theme.SecondaryText.Value` />
                         </StackPanel>
                     </Grid>
                 </Button>
-                <StackPanel Orientation=Horizontal Spacing=8>
-                    <ProgressRing IsActive=`IsOpening` Width=20 Height=20 />
+                <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`>
+                    <ProgressRing IsActive=`IsOpening`
+                                  Width=`KitchenMetrics.ProgressIndicatorSize`
+                                  Height=`KitchenMetrics.ProgressIndicatorSize` />
                     <TextBlock Visibility=`Vis(IsOpening)` Text="Opening repository…" VerticalAlignment=Center />
                 </StackPanel>
-                <TextBlock Visibility=`Vis(OpenError is not null)` Text=`OpenError` Foreground=`errorBrush`
-                           TextWrapping=Wrap />
-                <StackPanel Spacing=8>
-                    <TextBlock Text="Recent repositories" FontSize=18 FontWeight=`FontWeights.SemiBold` />
-                    <ProgressRing Visibility=`Vis(IsLoading)` IsActive=true Width=24 Height=24 />
-                    <TextBlock Visibility=`Vis(ErrorMessage is not null)` Text=`ErrorMessage` Foreground=`errorBrush`
-                               TextWrapping=Wrap />
+                <InlineError Message=`OpenError ?? ""` Visibility=`Vis(OpenError is not null)` />
+                <StackPanel Spacing=`KitchenMetrics.CompactGap`>
+                    <SectionHeading Title="Recent repositories" />
+                    <LoadingState Label="Loading recent repositories…" IsActive=`IsLoading`
+                                  Visibility=`Vis(IsLoading)` />
+                    <InlineError Message=`ErrorMessage ?? ""` Visibility=`Vis(ErrorMessage is not null)` />
+                    <Button Content="Retry" AutomationProperties.AutomationId="PickerRetry"
+                            HorizontalAlignment=Left Visibility=`Vis(ErrorMessage is not null)`
+                            @Click+=`await RetryRecentAsync()` />
                     if (`Recents.Count == 0 && !IsLoading && ErrorMessage is null`)
                     {
-                        <TextBlock Text="Repositories you open will appear here." Opacity=0.7 />
+                        <EmptyState Title="No recent repositories"
+                                    Message="Repositories you open will appear here." />
                     }
-                    <StackPanel Spacing=6>
+                    <StackPanel Spacing=`KitchenMetrics.CompactGap`>
                         foreach (var recent in `Recents`) {
                             <Button HorizontalAlignment=Stretch HorizontalContentAlignment=Stretch
                                     IsEnabled=`!IsOpening`
                                     AutomationProperties.AutomationId=`$"PickerRecent_{recent.Id}"`
                                     @Click+=`await OpenRecentAsync(recent)`>
-                                <Grid ColumnSpacing=12 ColumnDefinitions=<>
+                                <Grid ColumnSpacing=`KitchenMetrics.ControlGap` ColumnDefinitions=<>
                                     <ColumnDefinition Width=Auto />
                                     <ColumnDefinition />
                                 </>>
                                     <SymbolIcon Symbol=Folder VerticalAlignment=Center />
-                                    <StackPanel Grid.Column=1 Spacing=2 VerticalAlignment=Center>
+                                    <StackPanel Grid.Column=1 Spacing=`KitchenMetrics.InlineGap` VerticalAlignment=Center>
                                         <TextBlock Text=`recent.Name` FontWeight=`FontWeights.SemiBold` />
-                                        <TextBlock Text=`recent.RepositoryRoot` Opacity=0.75
+                                        <TextBlock Text=`recent.RepositoryRoot`
+                                                   Foreground=`theme.SecondaryText.Value`
                                                    TextTrimming=CharacterEllipsis />
                                     </StackPanel>
                                 </Grid>
@@ -72,9 +79,7 @@ public sealed partial class KitchenPickerPage : IQuickMarkupComponent<UIElement>
 {
     private KitchenPickerState state = null!;
     private WindowFolderPickerService folderPicker = null!;
-    private bool _hasLoaded;
-
-    private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
+    private KitchenTheme theme = KitchenTheme.Global;
 
     private bool IsOpening => state.IsOpening;
 
@@ -96,16 +101,9 @@ public sealed partial class KitchenPickerPage : IQuickMarkupComponent<UIElement>
         Init(pickerState, picker);
     }
 
-    private async Task LoadOnceAsync()
-    {
-        if (_hasLoaded)
-        {
-            return;
-        }
+    public Task ActivateAsync(CancellationToken ct) => state.LoadRecentAsync(ct);
 
-        _hasLoaded = true;
-        await state.LoadRecentAsync(CancellationToken.None);
-    }
+    private Task RetryRecentAsync() => state.LoadRecentAsync(CancellationToken.None);
 
     private async Task ChooseFolderAsync()
     {

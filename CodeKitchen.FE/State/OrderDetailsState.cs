@@ -3,6 +3,7 @@ namespace CodeKitchen.FE.State;
 [QuickRefs("""
     bool IsLoading = true;
     string? ErrorMessage;
+    bool SetupRequired;
     OrderDetail? Detail;
     bool IsServing;
     bool IsAbandoning;
@@ -12,44 +13,71 @@ public partial class OrderDetailsState
 {
     private readonly IOrderApi _orders;
     private readonly OperationFeedState _feed;
-    private readonly KitchenShellState _shell;
-    private readonly ToastsState _toasts;
+    private long _loadGeneration;
 
-    public OrderDetailsState(IOrderApi orders, OperationFeedState feed, KitchenShellState shell, ToastsState toasts)
+    public OrderDetailsState(IOrderApi orders, OperationFeedState feed)
     {
         _orders = orders;
         _feed = feed;
-        _shell = shell;
-        _toasts = toasts;
     }
 
     public async Task LoadAsync(long orderNumber, CancellationToken ct)
     {
-        IsLoading = true;
-        ErrorMessage = null;
-        var result = await _orders.GetAsync(orderNumber, ct);
-        IsLoading = false;
-        if (!result.IsSuccess)
+        var generation = ++_loadGeneration;
+        if (Detail?.Number != orderNumber)
         {
-            ErrorMessage = result.Error!.Message;
-            return;
+            Detail = null;
         }
 
-        Detail = result.Value;
+        IsLoading = true;
+        ErrorMessage = null;
+        SetupRequired = false;
+        try
+        {
+            var result = await _orders.GetAsync(orderNumber, ct);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            if (!result.IsSuccess)
+            {
+                SetupRequired = result.Error!.Code == KitchenErrorCode.SetupRequired;
+                if (!SetupRequired)
+                {
+                    ErrorMessage = KitchenErrorFormatter.Format(result.Error);
+                }
+
+                return;
+            }
+
+            Detail = result.Value;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (generation == _loadGeneration)
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+        finally
+        {
+            if (generation == _loadGeneration)
+            {
+                IsLoading = false;
+            }
+        }
     }
 
-    public async Task ServeAsync()
-    {
-        await FinishAsync(FinishDisposition.Served);
-    }
-
-    public Task AbandonAsync() => FinishAsync(FinishDisposition.Abandoned);
-
-    public async Task AbandonAndDiscardAsync()
+    public async Task<bool> AbandonAndDiscardAsync()
     {
         if (Detail is null)
         {
-            return;
+            return false;
         }
 
         var number = Detail.Number;
@@ -58,20 +86,18 @@ public partial class OrderDetailsState
         if (!ok)
         {
             ActionError = _feed.ErrorMessage;
-            _toasts.Add(_feed.ErrorMessage ?? "Abandon with discard failed.");
-            return;
+            return false;
         }
 
         Detail = null;
-        _toasts.Add($"Order #{number:D3} abandoned.");
-        _shell.BackToBoard();
+        return true;
     }
 
-    private async Task FinishAsync(FinishDisposition disposition)
+    private async Task<bool> FinishAsync(FinishDisposition disposition)
     {
         if (Detail is null)
         {
-            return;
+            return false;
         }
 
         var number = Detail.Number;
@@ -85,12 +111,10 @@ public partial class OrderDetailsState
             if (!ok)
             {
                 ActionError = _feed.ErrorMessage;
-                _toasts.Add(_feed.ErrorMessage ?? $"{label} failed.");
-                return;
+                return false;
             }
 
-            _toasts.Add($"Order #{number:D3} {disposition.ToString().ToLowerInvariant()}.");
-            _shell.BackToBoard();
+            return true;
         }
         finally
         {
@@ -98,4 +122,8 @@ public partial class OrderDetailsState
             IsAbandoning = false;
         }
     }
+
+    public Task<bool> ServeAsync() => FinishAsync(FinishDisposition.Served);
+
+    public Task<bool> AbandonAsync() => FinishAsync(FinishDisposition.Abandoned);
 }

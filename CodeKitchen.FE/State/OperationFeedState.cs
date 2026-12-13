@@ -64,7 +64,7 @@ public partial class OperationFeedState
             var result = await operation();
             if (!result.IsSuccess)
             {
-                ErrorMessage = BuildError(result.Error!);
+                ErrorMessage = KitchenErrorFormatter.Format(result.Error!);
                 if (result.Error!.OperationId is { } operationId)
                 {
                     _lastOperationId = operationId;
@@ -121,6 +121,10 @@ public partial class OperationFeedState
         catch (OperationCanceledException)
         {
         }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
     }
 
     private async Task RefreshLogAsync(long operationId)
@@ -132,6 +136,4 @@ public partial class OperationFeedState
         }
     }
 
-    private static string BuildError(KitchenError error) =>
-        string.IsNullOrWhiteSpace(error.Hint) ? error.Message : $"{error.Message} {error.Hint}";
 }

@@ -22,51 +22,62 @@ public partial class KitchenSetupState
 {
     private readonly IKitchenSetupApi _setup;
     private readonly IGitRefsApi _refs;
-    private readonly KitchenShellState _shell;
-    private readonly ToastsState _toasts;
 
-    public KitchenSetupState(IKitchenSetupApi setup, IGitRefsApi refs, KitchenShellState shell, ToastsState toasts)
+    public KitchenSetupState(IKitchenSetupApi setup, IGitRefsApi refs)
     {
         _setup = setup;
         _refs = refs;
-        _shell = shell;
-        _toasts = toasts;
     }
 
     public async Task LoadAsync(CancellationToken ct)
     {
         IsLoading = true;
         ErrorMessage = null;
-        var profileResult = await _setup.GetProfileAsync(ct);
-        if (!profileResult.IsSuccess)
+        try
         {
-            ErrorMessage = profileResult.Error!.Message;
+            var profileResult = await _setup.GetProfileAsync(ct);
+            if (!profileResult.IsSuccess)
+            {
+                ErrorMessage = KitchenErrorFormatter.Format(profileResult.Error!);
+                return;
+            }
+
+            Profile = profileResult.Value;
+            if (Profile is not null)
+            {
+                DefaultBaseRef = Profile.DefaultBaseRef;
+                SetupScript = Profile.SetupScript;
+                BenchWarningLimit = Profile.BenchWarningLimit.ToString();
+                BenchMaxLimit = Profile.BenchMaxLimit.ToString();
+                BenchRoot = Profile.BenchRoot ?? "";
+                return;
+            }
+
+            var refsResult = await _refs.GetAsync(ct);
+            if (refsResult.IsSuccess)
+            {
+                LocalBranches = refsResult.Value!.LocalBranches;
+                RemoteBranches = refsResult.Value.RemoteBranches;
+                SuggestedDefaultRef = refsResult.Value.SuggestedDefaultRef;
+                DefaultBaseRef = SuggestedDefaultRef ?? LocalBranches.FirstOrDefault() ?? "";
+            }
+            else
+            {
+                ErrorMessage = KitchenErrorFormatter.Format(refsResult.Error!);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
             IsLoading = false;
-            return;
         }
-
-        Profile = profileResult.Value;
-        if (Profile is not null)
-        {
-            DefaultBaseRef = Profile.DefaultBaseRef;
-            SetupScript = Profile.SetupScript;
-            BenchWarningLimit = Profile.BenchWarningLimit.ToString();
-            BenchMaxLimit = Profile.BenchMaxLimit.ToString();
-            BenchRoot = Profile.BenchRoot ?? "";
-            IsLoading = false;
-            return;
-        }
-
-        var refsResult = await _refs.GetAsync(ct);
-        if (refsResult.IsSuccess)
-        {
-            LocalBranches = refsResult.Value!.LocalBranches;
-            RemoteBranches = refsResult.Value.RemoteBranches;
-            SuggestedDefaultRef = refsResult.Value.SuggestedDefaultRef;
-            DefaultBaseRef = SuggestedDefaultRef ?? LocalBranches.FirstOrDefault() ?? "";
-        }
-
-        IsLoading = false;
     }
 
     public async Task<bool> SaveAsync()
@@ -98,14 +109,12 @@ public partial class KitchenSetupState
             var result = await _setup.SaveSetupAsync(request, CancellationToken.None);
             if (!result.IsSuccess)
             {
-                SaveError = BuildError(result.Error!);
+                SaveError = KitchenErrorFormatter.Format(result.Error!);
                 return false;
             }
 
             Profile = result.Value;
             SaveSuccess = "Kitchen setup saved.";
-            _shell.Navigate(KitchenPage.Board);
-            _toasts.Add("Kitchen setup saved.");
             return true;
         }
         catch (Exception ex)
@@ -119,6 +128,4 @@ public partial class KitchenSetupState
         }
     }
 
-    private static string BuildError(KitchenError error) =>
-        string.IsNullOrWhiteSpace(error.Hint) ? error.Message : $"{error.Message} {error.Hint}";
 }

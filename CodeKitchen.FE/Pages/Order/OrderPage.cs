@@ -6,24 +6,34 @@ namespace CodeKitchen.FE.Pages.Order;
 [QuickMarkup("""
     using CodeKitchen.FE.Pages.Board;
     <root>
-        <Grid @Loaded+=`await LoadOnceAsync()`>
-            <StackPanel Spacing=16 MaxWidth=760>
+        <Grid>
+            <StackPanel Spacing=`KitchenMetrics.SectionGap` MaxWidth=760>
                 <Button Content="← Back to board" AutomationProperties.AutomationId="OrderBack"
-                        HorizontalAlignment=Left @Click+=`Shell.BackToBoard()` />
-                <ProgressRing Visibility=`Vis(state.IsLoading)` IsActive=true />
-                <TextBlock Visibility=`Vis(state.ErrorMessage is not null)` Text=`state.ErrorMessage` Foreground=`errorBrush` />
-                <StackPanel Visibility=`Vis(state.Detail is not null)` Spacing=8>
-                    <StackPanel Orientation=Horizontal Spacing=8>
+                        HorizontalAlignment=Left @Click+=`await RequestNavigationAsync(KitchenPage.Board, null)` />
+                <LoadingState Label="Loading order…" IsActive=`state.IsLoading`
+                              Visibility=`Vis(state.IsLoading)` />
+                <InlineError Message=`state.ErrorMessage ?? ""` Visibility=`Vis(state.ErrorMessage is not null)` />
+                <Button Content="Retry" AutomationProperties.AutomationId="OrderRetry"
+                        HorizontalAlignment=Left
+                        Visibility=`Vis(state.ErrorMessage is not null && Shell.SelectedOrderNumber is not null)`
+                        @Click+=`await ActivateAsync(CancellationToken.None)` />
+                <StackPanel Visibility=`Vis(state.Detail is not null)` Spacing=`KitchenMetrics.CompactGap`>
+                    <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
                         <TextBlock Text=`$"#{state.Detail?.Number:D3}"` FontSize=24 FontWeight=`FontWeights.SemiBold` />
-                        <OrderStatusIcon(`state.Detail?.Status ?? OrderStatus.Planned`) />
-                        <TextBlock Text=`state.Detail?.Status.ToString() ?? ""` VerticalAlignment=Center Opacity=0.7 />
-                        <TextBlock Visibility=`Vis(state.Detail?.Bench is not null)` Text=`$"Bench {state.Detail?.Bench?.Number:D2}"` VerticalAlignment=Center Opacity=0.7 />
+                        <OrderStatusLabel Status=`state.Detail?.Status ?? OrderStatus.Planned` />
+                        <TextBlock Visibility=`Vis(state.Detail?.Bench is not null)`
+                                   Text=`$"Bench {state.Detail?.Bench?.Number:D2}"` VerticalAlignment=Center
+                                   Foreground=`theme.SecondaryText.Value` />
                     </StackPanel>
                     <TextBlock Text=`state.Detail?.Title ?? ""` FontSize=20 FontWeight=`FontWeights.SemiBold` TextWrapping=Wrap />
-                    <TextBlock Visibility=`Vis(state.Detail?.BranchName is not null)` Text=`$"Branch: {state.Detail?.BranchName}"` Opacity=0.7 />
-                    <TextBlock Visibility=`Vis(state.Detail?.BaseRef is not null)` Text=`$"Base: {state.Detail?.BaseRef}"` Opacity=0.7 />
-                    <TextBlock Visibility=`Vis(state.ActionError is not null)` Text=`state.ActionError` Foreground=`errorBrush` />
-                    <StackPanel Visibility=`Vis(state.Detail?.Status == OrderStatus.Active)` Orientation=Horizontal Spacing=8 Margin=`new Thickness(0,16,0,0)`>
+                    <TextBlock Visibility=`Vis(state.Detail?.BranchName is not null)`
+                               Text=`$"Branch: {state.Detail?.BranchName}"` Foreground=`theme.SecondaryText.Value` />
+                    <TextBlock Visibility=`Vis(state.Detail?.BaseRef is not null)`
+                               Text=`$"Base: {state.Detail?.BaseRef}"` Foreground=`theme.SecondaryText.Value` />
+                    <InlineError Message=`state.ActionError ?? ""` Visibility=`Vis(state.ActionError is not null)` />
+                    <StackPanel Visibility=`Vis(state.Detail?.Status == OrderStatus.Active)`
+                                Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
+                                Margin=`new Thickness(0,KitchenMetrics.CardInset,0,0)`>
                         <Button Content="Mark as served" AutomationProperties.AutomationId="OrderServe"
                                 IsEnabled=`state.Detail?.Bench?.Health == BenchHealth.Ok`
                                 @Click+=`await ServeAsync()` />
@@ -31,7 +41,9 @@ namespace CodeKitchen.FE.Pages.Order;
                                 @Click+=`await AbandonAsync()` />
                         <Button Content="Discard and abandon…" AutomationProperties.AutomationId="OrderDiscardRequest"
                                 @Click+=`await RequestAbandonAndDiscardAsync()` />
-                        <ProgressRing Visibility=`Vis(state.IsServing || state.IsAbandoning)` IsActive=true Width=20 Height=20 />
+                        <ProgressRing Visibility=`Vis(state.IsServing || state.IsAbandoning)` IsActive=true
+                                      Width=`KitchenMetrics.ProgressIndicatorSize`
+                                      Height=`KitchenMetrics.ProgressIndicatorSize` />
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
@@ -41,45 +53,66 @@ namespace CodeKitchen.FE.Pages.Order;
 public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
 {
     private OrderDetailsState state = null!;
-    private KitchenShellState Shell = new();
+    private KitchenShellState Shell = null!;
     private WindowDialogService dialogs = null!;
-    private bool _hasLoaded;
+    private ToastsState toasts = null!;
 
-    private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
+    private KitchenTheme theme = KitchenTheme.Global;
 
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
+    public event Func<KitchenRouteRequest, Task>? NavigationRequested;
 
     [QuickMarkupConstructor]
-    private void Ctor(OrderDetailsState orderState, KitchenShellState shell, WindowDialogService windowDialogs)
+    private void Ctor(
+        OrderDetailsState orderState,
+        KitchenShellState shell,
+        WindowDialogService windowDialogs,
+        ToastsState toastState)
     {
         state = orderState;
         Shell = shell;
         dialogs = windowDialogs;
-        Init(orderState, Shell, windowDialogs);
+        toasts = toastState;
+        Init(orderState, Shell, windowDialogs, toastState);
     }
 
-    private async Task LoadAsync()
+    public async Task ActivateAsync(CancellationToken ct)
     {
-        if (Shell.SelectedOrderNumber is { } number)
-        {
-            await state.LoadAsync(number, CancellationToken.None);
-        }
-    }
-
-    private async Task LoadOnceAsync()
-    {
-        if (_hasLoaded)
+        if (Shell.SelectedOrderNumber is not { } number)
         {
             return;
         }
 
-        _hasLoaded = true;
-        await LoadAsync();
+        await state.LoadAsync(number, ct);
     }
 
-    private Task ServeAsync() => state.ServeAsync();
+    private async Task ServeAsync()
+    {
+        var number = state.Detail?.Number;
+        if (await state.ServeAsync())
+        {
+            if (number is { } servedNumber)
+            {
+                toasts.Add($"Order #{servedNumber:D3} served.");
+            }
 
-    private Task AbandonAsync() => state.AbandonAsync();
+            await RequestNavigationAsync(KitchenPage.Board, null);
+        }
+    }
+
+    private async Task AbandonAsync()
+    {
+        var number = state.Detail?.Number;
+        if (await state.AbandonAsync())
+        {
+            if (number is { } abandonedNumber)
+            {
+                toasts.Add($"Order #{abandonedNumber:D3} abandoned.");
+            }
+
+            await RequestNavigationAsync(KitchenPage.Board, null);
+        }
+    }
 
     private async Task RequestAbandonAndDiscardAsync()
     {
@@ -102,7 +135,16 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
         };
         if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
-            await state.AbandonAndDiscardAsync();
+            if (await state.AbandonAndDiscardAsync())
+            {
+                toasts.Add($"Order #{order.Number:D3} abandoned.");
+                await RequestNavigationAsync(KitchenPage.Board, null);
+            }
         }
     }
+
+    private Task RequestNavigationAsync(KitchenPage page, long? orderNumber) =>
+        NavigationRequested is { } navigate
+            ? navigate(new KitchenRouteRequest(page, orderNumber))
+            : Task.CompletedTask;
 }

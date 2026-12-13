@@ -61,7 +61,8 @@ CodeKitchen.FE -> CodeKitchen.Hosting -> adapters -> CodeKitchen.Application -> 
 - `Application` has no SQL, git, process, filesystem, Uno, or QuickMarkup code.
 - `Storage.Sqlite`, `Git`, and `Platform` implement ports and make no business decisions.
 - `Hosting` is the only backend composition root. The UI never constructs adapters; its own
-  `KitchenUiComposition` creates state models and pages.
+  `KitchenUiComposition` creates state models and the shell.
+- `KitchenShell` owns active route-page views; the composition owns the shell and per-kitchen states.
 - The frontend talks only to feature APIs and receives DTOs.
 - No static mutable stores, no god provider, no service locator for business services.
 - Business logic is stateless per request. Durable state lives in SQLite.
@@ -133,8 +134,8 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 - QuickMarkup UI edits are rarely applied reliably by Hot Reload; restart the app after changes.
 - QuickMarkup is reactive, not MVVM. Use `[QuickRefs]` for screen state and
   `[QuickMarkupConstructor]` parameters for dependencies.
-- `KitchenUiComposition` is the FE composition root: it creates state models and pages and owns
-  their lifetime. Never place an `IServiceProvider` or a god provider in a component.
+- `KitchenUiComposition` creates per-kitchen state and the shell. `KitchenShell` owns active route
+  views; the composition owns the shell lifetime. Never place a provider in a component.
 - Constructor arguments are stable and evaluated once. Changing data goes through reactive refs or
   `required` refs, including when a parent passes it to a child in markup.
 - `provide`/`inject` is for stable shell context only, not for business services.
@@ -158,6 +159,11 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 - Use built-in `FontIcon`/`SymbolIcon` glyphs instead of image assets for actions and status.
 - Every action needs `AutomationProperties.AutomationId`, a keyboard path, and a visible focus state.
 - Custom styling needs a reason; the independent status glyphs are the main exception.
+- Use the semantic tokens and component boundaries in `agents-doc/ui-design-system.md`; shared
+  presentation components stay domain-neutral so repeated UI behavior stays consistent.
+- The shell owns awaited route activation; states load data and report outcomes without navigating.
+- Show expected API failures inline, successful-action notices at the page boundary, and long work in
+  `OperationFeedState` so errors stay actionable and work survives navigation.
 
 ## Windows portability
 

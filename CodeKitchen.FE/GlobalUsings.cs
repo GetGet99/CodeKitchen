@@ -23,7 +23,13 @@ global using CodeKitchen.Contracts.Kitchens;
 global using CodeKitchen.Contracts.Operations;
 global using CodeKitchen.Contracts.Orders;
 global using CodeKitchen.FE.Composition;
+global using CodeKitchen.FE.DesignSystem;
+global using CodeKitchen.FE.DesignSystem.Components;
+global using CodeKitchen.FE.Features.Orders.Components;
+global using CodeKitchen.FE.Features.Benches.Components;
+global using CodeKitchen.FE.Features.Orders.Forms;
 global using CodeKitchen.FE.Pages;
+global using CodeKitchen.FE.Pages.Shell;
 global using CodeKitchen.FE.State;
 global using CodeKitchen.Hosting;
 

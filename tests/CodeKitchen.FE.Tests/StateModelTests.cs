@@ -22,8 +22,15 @@ public sealed class FakeBoardApi : IOrderBoardApi
             new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero), null, null)],
         new KitchenCapacity(2, 1, 15, 20));
 
-    public Task<Result<OrderBoard>> GetAsync(CancellationToken ct) =>
-        Task.FromResult(Result<OrderBoard>.Ok(Board));
+    public Func<CancellationToken, Task<Result<OrderBoard>>>? GetHandler { get; set; }
+
+    public int GetCalls { get; private set; }
+
+    public Task<Result<OrderBoard>> GetAsync(CancellationToken ct)
+    {
+        GetCalls++;
+        return GetHandler?.Invoke(ct) ?? Task.FromResult(Result<OrderBoard>.Ok(Board));
+    }
 }
 
 public sealed class FakeOrderApi : IOrderApi
@@ -36,6 +43,8 @@ public sealed class FakeOrderApi : IOrderApi
 
     public List<long> Discards { get; } = [];
 
+    public Result<OrderDetail>? CreateResult { get; set; }
+
     public Result<OrderDetail> DetailResult { get; set; } =
         Result<OrderDetail>.Fail(KitchenErrorCode.OrderNotFound, "not found");
 
@@ -46,13 +55,21 @@ public sealed class FakeOrderApi : IOrderApi
                 new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null),
             new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null));
 
-    public Task<Result<OrderDetail>> GetAsync(long orderNumber, CancellationToken ct) =>
-        Task.FromResult(DetailResult);
+    public Func<long, CancellationToken, Task<Result<OrderDetail>>>? GetHandler { get; set; }
+
+    public List<long> Gets { get; } = [];
+
+    public Task<Result<OrderDetail>> GetAsync(long orderNumber, CancellationToken ct)
+    {
+        Gets.Add(orderNumber);
+        return GetHandler?.Invoke(orderNumber, ct) ?? Task.FromResult(DetailResult);
+    }
 
     public Task<Result<OrderDetail>> CreateAsync(CreateOrderRequest request, CancellationToken ct)
     {
         Creates.Add(request);
-        return Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(3, request.Title, OrderStatus.Planned, null, null, null, DateTimeOffset.UtcNow, null, null)));
+        return Task.FromResult(CreateResult
+            ?? Result<OrderDetail>.Ok(new OrderDetail(3, request.Title, OrderStatus.Planned, null, null, null, DateTimeOffset.UtcNow, null, null)));
     }
 
     public Task<Result<OrderDetail>> StartAsync(StartOrderRequest request)
@@ -76,8 +93,47 @@ public sealed class FakeOrderApi : IOrderApi
 
 public sealed class FakeRefsApi : IGitRefsApi
 {
+    public Func<CancellationToken, Task<Result<RefCatalog>>>? GetHandler { get; set; }
+
+    public RefCatalog Catalog { get; set; } = new(["main"], [], "main", "main");
+
     public Task<Result<RefCatalog>> GetAsync(CancellationToken ct) =>
-        Task.FromResult(Result<RefCatalog>.Ok(new RefCatalog(["main"], [], "main", "main")));
+        GetHandler?.Invoke(ct)
+        ?? Task.FromResult(Result<RefCatalog>.Ok(Catalog));
+}
+
+public sealed class FakeBenchApi : IBenchApi
+{
+    private readonly BenchList _benches = new(
+        [new BenchInfo(1, BenchState.Available, BenchHealth.Ok, "/benches/bench-001", null,
+            DateTimeOffset.UtcNow, null, null)],
+        new KitchenCapacity(1, 1, 15, 20));
+
+    public Func<CancellationToken, Task<Result<BenchList>>>? GetHandler { get; set; }
+
+    public Result<BenchRemovalReport> RemoveUnusedResult { get; set; } =
+        Result<BenchRemovalReport>.Ok(new BenchRemovalReport([]));
+
+    public Task<Result<BenchList>> GetAsync(CancellationToken ct) =>
+        GetHandler?.Invoke(ct) ?? Task.FromResult(Result<BenchList>.Ok(_benches));
+
+    public Task<Result<BenchInfo>> RecheckAsync(long benchNumber, CancellationToken ct) =>
+        Task.FromResult(Result<BenchInfo>.Ok(_benches.Benches[0]));
+
+    public Task<Result> RemoveAsync(long benchNumber) => Task.FromResult(Result.Ok());
+
+    public Task<Result> ReleaseOwnershipAsync(long benchNumber) => Task.FromResult(Result.Ok());
+
+    public Task<Result<BenchRemovalReport>> RemoveUnusedAsync() =>
+        Task.FromResult(RemoveUnusedResult);
+}
+
+public sealed class FakeLogbookApi : ILogbookApi
+{
+    public Func<CancellationToken, Task<Result<Logbook>>>? GetHandler { get; set; }
+
+    public Task<Result<Logbook>> GetAsync(CancellationToken ct) =>
+        GetHandler?.Invoke(ct) ?? Task.FromResult(Result<Logbook>.Ok(new Logbook([])));
 }
 
 public sealed class FakeWorkspaceApi : IWorkspaceApi
@@ -110,7 +166,26 @@ public sealed class FakeEvents : IKitchenEvents
     }
 }
 
-public sealed class TestBed : IDisposable
+public sealed class BlockingEvents : IKitchenEvents
+{
+    private readonly TaskCompletionSource _started =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource Started => _started;
+
+    public CancellationToken SubscriptionToken { get; private set; }
+
+    public async IAsyncEnumerable<KitchenEvent> ReadAllAsync(
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        SubscriptionToken = ct;
+        _started.TrySetResult();
+        await Task.Delay(Timeout.Infinite, ct);
+        yield break;
+    }
+}
+
+public sealed class TestBed
 {
     public FakeBoardApi Board { get; } = new();
 
@@ -122,26 +197,85 @@ public sealed class TestBed : IDisposable
 
     public KitchenShellState Shell { get; } = new();
 
-    public ToastsState Toasts { get; } = new();
-
     public OperationFeedState Feed { get; } = new(new FakeOperationApi(), new FakeEvents());
 
     public OrderBoardState BoardState { get; }
 
     public TestBed()
     {
-        BoardState = new OrderBoardState(Board, Orders, Refs, Workspace, Feed, Shell, Toasts);
+        BoardState = new OrderBoardState(Board, Orders, Refs, Workspace, Feed);
     }
 
-    public void Dispose() => Toasts.Dispose();
 }
 
 public class OrderBoardStateTests
 {
     [Fact]
+    public async Task LoadAsync_ClearsLoadingForFailureCancellationAndExceptionAndRetries()
+    {
+        var api = new FakeBoardApi
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<OrderBoard>.Fail(
+                    KitchenErrorCode.Unexpected,
+                    "Temporary failure.",
+                    "The service returned an error.",
+                    "Retry the load."))
+        };
+        var state = new OrderBoardState(
+            api,
+            new FakeOrderApi(),
+            new FakeRefsApi(),
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal(
+            $"Temporary failure.{Environment.NewLine}The service returned an error.{Environment.NewLine}Retry the load.",
+            state.ErrorMessage);
+
+        api.GetHandler = _ => Task.FromResult(Result<OrderBoard>.Ok(api.Board));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.Equal(2, api.GetCalls);
+        Assert.False(state.IsLoading);
+        Assert.Null(state.ErrorMessage);
+
+        api.GetHandler = ct => Task.FromCanceled<Result<OrderBoard>>(ct);
+        await LoadAssertions.AssertCanceledAsync(state.LoadAsync, () => state.IsLoading);
+
+        api.GetHandler = _ => Task.FromException<Result<OrderBoard>>(new InvalidOperationException("Thrown failure."));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task LoadAsync_ReportsSetupRequiredWithoutNavigation()
+    {
+        var api = new FakeBoardApi
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<OrderBoard>.Fail(KitchenErrorCode.SetupRequired, "Kitchen setup is required."))
+        };
+        var state = new OrderBoardState(
+            api,
+            new FakeOrderApi(),
+            new FakeRefsApi(),
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        await state.LoadAsync(CancellationToken.None);
+
+        Assert.True(state.SetupRequired);
+        Assert.Null(state.ErrorMessage);
+        Assert.False(state.IsLoading);
+    }
+
+    [Fact]
     public async Task OpenBenchAsync_UsesRequestedTarget()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
 
         await bed.BoardState.OpenBenchAsync(1, WorkspaceTarget.Terminal);
 
@@ -151,7 +285,7 @@ public class OrderBoardStateTests
     [Fact]
     public async Task OpenBenchAsync_SurfacesLaunchFailure()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
         bed.Workspace.OpenResult = Result.Fail(KitchenErrorCode.Unexpected, "Could not launch terminal.");
 
         await bed.BoardState.OpenBenchAsync(1, WorkspaceTarget.Terminal);
@@ -162,7 +296,7 @@ public class OrderBoardStateTests
     [Fact]
     public async Task LoadAsync_PopulatesBoardAndCapacity()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
         await bed.BoardState.LoadAsync(CancellationToken.None);
 
         Assert.Single(bed.BoardState.Active);
@@ -178,7 +312,7 @@ public class OrderBoardStateTests
     [Fact]
     public async Task StartAsync_SendsRequestAndReloads()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
         await bed.BoardState.LoadAsync(CancellationToken.None);
 
         await bed.BoardState.StartAsync(new StartOrderRequest(2, "main"));
@@ -192,7 +326,7 @@ public class OrderBoardStateTests
     [Fact]
     public async Task StartAsync_SurfacesErrorWhenStartFails()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
         bed.Orders.StartResult = Result<OrderDetail>.Fail(
             KitchenErrorCode.BenchLimitReached,
             "The kitchen has reached its maximum.");
@@ -205,7 +339,7 @@ public class OrderBoardStateTests
     [Fact]
     public async Task AbandonAndDiscardAsync_AbandonsOrderAfterConfirmation()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
         var dirtyCard = bed.Board.Board.Active[0] with
         {
             Bench = new BenchRef(1, "/benches/bench-001", BenchState.Occupied, BenchHealth.Dirty)
@@ -222,7 +356,7 @@ public class OrderBoardStateTests
     [Fact]
     public async Task FinishAsync_AbandonsHealthyBenchWithoutDiscard()
     {
-        using var bed = new TestBed();
+        var bed = new TestBed();
         var card = bed.Board.Board.Active[0];
 
         await bed.BoardState.FinishAsync(card.Number, FinishDisposition.Abandoned);
@@ -234,75 +368,248 @@ public class OrderBoardStateTests
     [Fact]
     public async Task OpenStartDialog_PreparesDefaultRef()
     {
-        using var bed = new TestBed();
-        await bed.BoardState.OpenStartDialogAsync(2);
+        var bed = new TestBed();
+        Assert.True(await bed.BoardState.OpenStartDialogAsync(2));
 
         Assert.Equal(2, bed.BoardState.StartingOrderNumber);
         Assert.Equal("main", bed.BoardState.StartBaseRef);
     }
 
     [Fact]
-    public async Task CreateOrder_PreparesDraftAndCreates()
+    public async Task OpenStartDialog_ReportsRefCatalogFailure()
     {
-        using var bed = new TestBed();
-        bed.BoardState.OpenCreateDialog();
-        Assert.Equal("", bed.BoardState.NewOrderTitle);
+        var refs = new FakeRefsApi
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<RefCatalog>.Fail(KitchenErrorCode.Unexpected, "Branches could not be loaded."))
+        };
+        var state = new OrderBoardState(
+            new FakeBoardApi(),
+            new FakeOrderApi(),
+            refs,
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
-        bed.BoardState.NewOrderTitle = "Cook something";
-        await bed.BoardState.CreateAsync();
+        Assert.False(await state.OpenStartDialogAsync(2));
+        Assert.Equal("Branches could not be loaded.", state.ActionError);
+    }
+
+    [Fact]
+    public async Task CreateOrder_SubmitsTrimmedTitle()
+    {
+        var bed = new TestBed();
+        Assert.True(await bed.BoardState.CreateAsync("  Cook something  ", false));
         Assert.Equal("Cook something", Assert.Single(bed.Orders.Creates).Title);
     }
 
     [Fact]
-    public async Task CreateOrder_RejectsEmptyTitle()
+    public async Task CreateOrder_ShowsApplicationValidationError()
     {
-        using var bed = new TestBed();
-        bed.BoardState.OpenCreateDialog();
-        bed.BoardState.NewOrderTitle = "   ";
-        await bed.BoardState.CreateAsync();
-        Assert.NotNull(bed.BoardState.CreateError);
+        var bed = new TestBed();
+        bed.Orders.CreateResult = Result<OrderDetail>.Fail(
+            KitchenErrorCode.InvalidOrderState,
+            "Enter an order title.");
+
+        var created = await bed.BoardState.CreateAsync("", false);
+
+        Assert.False(created);
+        Assert.Equal("Enter an order title.", bed.BoardState.ActionError);
+    }
+
+    [Fact]
+    public async Task CreateWithBench_StartFailureReloadsCreatedPlannedOrder()
+    {
+        var bed = new TestBed();
+        bed.Orders.CreateResult = Result<OrderDetail>.Ok(
+            new OrderDetail(3, "Cook something", OrderStatus.Planned, null, null, null,
+                DateTimeOffset.UtcNow, null, null));
+        bed.Orders.StartResult = Result<OrderDetail>.Fail(KitchenErrorCode.BenchLimitReached, "No bench available.");
+
+        var started = await bed.BoardState.CreateAsync("Cook something", true);
+
+        Assert.False(started);
+        Assert.Equal(1, bed.Board.GetCalls);
+        Assert.Contains("No bench available.", bed.BoardState.ActionError);
     }
 }
 
 public class KitchenShellStateTests
 {
     [Fact]
-    public void Navigate_SwitchesPagesAndRemembersPrevious()
+    public void SetRoute_StoresPageAndSelectedOrder()
     {
         var shell = new KitchenShellState();
         Assert.Equal(KitchenPage.Picker, shell.CurrentPage);
 
-        shell.Navigate(KitchenPage.Board);
+        shell.SetRoute(KitchenPage.Board, null);
         Assert.Equal(KitchenPage.Board, shell.CurrentPage);
         Assert.Equal(KitchenPage.Picker, shell.PreviousPage);
 
-        shell.OpenOrder(42);
+        shell.SetRoute(KitchenPage.Order, 42);
         Assert.Equal(KitchenPage.Order, shell.CurrentPage);
         Assert.Equal(42, shell.SelectedOrderNumber);
 
-        shell.BackToBoard();
+        shell.SetRoute(KitchenPage.Board, null);
         Assert.Equal(KitchenPage.Board, shell.CurrentPage);
         Assert.Null(shell.SelectedOrderNumber);
     }
 
     [Fact]
-    public void SetKitchen_RaisesWarningAtOrAboveLimit()
+    public void SetKitchen_StoresKitchenName()
     {
         var shell = new KitchenShellState();
-        shell.SetKitchen("Repo", 15, 15);
-        Assert.True(shell.CapacityWarning);
+        shell.SetKitchen("Repo");
+        Assert.Equal("Repo", shell.KitchenName);
+    }
+}
 
-        shell.SetKitchen("Repo", 14, 15);
-        Assert.False(shell.CapacityWarning);
+public class OperationFeedStateTests
+{
+    [Fact]
+    public async Task RunAsync_RemainsActiveAcrossRouteChanges()
+    {
+        var operationResult = new TaskCompletionSource<Result>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var feed = new OperationFeedState(new FakeOperationApi(), new FakeEvents());
+
+        var running = feed.RunAsync("Starting order #042", () => operationResult.Task);
+
+        Assert.True(feed.IsRunning);
+        Assert.Equal("Starting order #042", feed.CurrentLabel);
+        var shell = new KitchenShellState();
+        shell.SetRoute(KitchenPage.Board, null);
+        shell.SetRoute(KitchenPage.Logbook, null);
+        Assert.True(feed.IsRunning);
+
+        operationResult.SetResult(Result.Ok());
+        Assert.True(await running);
+        Assert.False(feed.IsRunning);
+        Assert.Null(feed.CurrentLabel);
+    }
+
+    [Fact]
+    public async Task StopEventsAsync_CancelsEventSubscription()
+    {
+        var events = new BlockingEvents();
+        var feed = new OperationFeedState(new FakeOperationApi(), events);
+        feed.StartEvents();
+        await events.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await feed.StopEventsAsync();
+
+        Assert.True(events.SubscriptionToken.IsCancellationRequested);
+    }
+}
+
+public class ToastsStateTests
+{
+    [Fact]
+    public async Task Clear_CancelsCurrentNotice()
+    {
+        await using var toasts = new ToastsState();
+
+        toasts.Add("Order created.");
+        Assert.Equal("Order created.", toasts.LatestMessage);
+
+        toasts.Clear();
+        Assert.Null(toasts.LatestMessage);
     }
 }
 
 public class OrderDetailsStateTests
 {
     [Fact]
+    public async Task LoadAsync_SameOrderFailureRetainsLastSuccessfulDetail()
+    {
+        var orders = new FakeOrderApi
+        {
+            GetHandler = (_, _) => Task.FromResult(
+                Result<OrderDetail>.Ok(StateTestHelpers.CreateOrderDetail(42)))
+        };
+        var state = new OrderDetailsState(
+            orders,
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        await state.LoadAsync(42, CancellationToken.None);
+        orders.GetHandler = (_, _) => Task.FromResult(
+            Result<OrderDetail>.Fail(KitchenErrorCode.Unexpected, "Refresh failed."));
+        await state.LoadAsync(42, CancellationToken.None);
+
+        Assert.Equal(42, state.Detail?.Number);
+        Assert.Equal("Refresh failed.", state.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task LoadAsync_SecondFailureClearsPreviousOrder()
+    {
+        var orders = new FakeOrderApi
+        {
+            GetHandler = (number, _) => Task.FromResult(number == 1
+                ? Result<OrderDetail>.Ok(StateTestHelpers.CreateOrderDetail(1))
+                : Result<OrderDetail>.Fail(KitchenErrorCode.OrderNotFound, "Order not found."))
+        };
+        var state = new OrderDetailsState(
+            orders,
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        await state.LoadAsync(1, CancellationToken.None);
+        Assert.Equal(1, state.Detail?.Number);
+
+        await state.LoadAsync(2, CancellationToken.None);
+
+        Assert.Null(state.Detail);
+        Assert.Equal("Order not found.", state.ErrorMessage);
+        Assert.False(state.IsLoading);
+    }
+
+    [Fact]
+    public async Task LoadAsync_SupersededRequestCannotReplaceCurrentOrder()
+    {
+        var firstRequest = new TaskCompletionSource<Result<OrderDetail>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var orders = new FakeOrderApi
+        {
+            GetHandler = (number, _) => number == 1
+                ? firstRequest.Task
+                : Task.FromResult(Result<OrderDetail>.Ok(StateTestHelpers.CreateOrderDetail(number)))
+        };
+        var state = new OrderDetailsState(
+            orders,
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        var firstLoad = state.LoadAsync(1, CancellationToken.None);
+        await state.LoadAsync(2, CancellationToken.None);
+        firstRequest.SetResult(Result<OrderDetail>.Ok(StateTestHelpers.CreateOrderDetail(1)));
+        await firstLoad;
+
+        Assert.Equal(2, state.Detail?.Number);
+        Assert.False(state.IsLoading);
+    }
+
+    [Fact]
+    public async Task LoadAsync_ClearsLoadingForCancellationAndException()
+    {
+        var orders = new FakeOrderApi();
+        var state = new OrderDetailsState(
+            orders,
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        orders.GetHandler = (_, ct) => Task.FromCanceled<Result<OrderDetail>>(ct);
+
+        await LoadAssertions.AssertCanceledAsync(
+            ct => state.LoadAsync(42, ct),
+            () => state.IsLoading);
+
+        orders.GetHandler = (_, _) =>
+            Task.FromException<Result<OrderDetail>>(new InvalidOperationException("Thrown failure."));
+        await state.LoadAsync(42, CancellationToken.None);
+
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
     public async Task AbandonAndDiscardAsync_AbandonsOrder()
     {
-        await using var toasts = new ToastsState();
         var orderNumber = 42;
         var orders = new FakeOrderApi
         {
@@ -327,26 +634,137 @@ public class OrderDetailsStateTests
         };
         var state = new OrderDetailsState(
             orders,
-            new OperationFeedState(new FakeOperationApi(), new FakeEvents()),
-            new KitchenShellState(),
-            toasts);
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
         await state.LoadAsync(orderNumber, CancellationToken.None);
-        await state.AbandonAndDiscardAsync();
+        Assert.True(await state.AbandonAndDiscardAsync());
 
         Assert.Equal(orderNumber, Assert.Single(orders.Discards));
-        Assert.Contains($"Order #{orderNumber:D3} abandoned.", toasts.Items);
+    }
+}
+
+public class BenchAndLogbookStateTests
+{
+    [Fact]
+    public async Task RemoveUnusedAsync_PreservesPerBenchResults()
+    {
+        var expected = new[]
+        {
+            new BenchRemovalResult(1, true, null),
+            new BenchRemovalResult(2, false, new KitchenError(
+                KitchenErrorCode.BenchBusy,
+                "Bench is busy.",
+                "Worktree is not removable.",
+                "Inspect the bench.",
+                null))
+        };
+        var api = new FakeBenchApi
+        {
+            RemoveUnusedResult = Result<BenchRemovalReport>.Ok(new BenchRemovalReport(expected))
+        };
+        var state = new BenchesState(api, new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        await state.RemoveUnusedAsync();
+
+        Assert.Equal(expected, state.RemovalResults);
+        Assert.False(state.IsRemovingAll);
+    }
+
+    [Fact]
+    public async Task BenchesLoadAsync_ClearsLoadingForFailureCancellationAndException()
+    {
+        var api = new FakeBenchApi
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<BenchList>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
+        };
+        var state = new BenchesState(api, new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Temporary failure.", state.ErrorMessage);
+
+        api.GetHandler = _ => Task.FromResult(Result<BenchList>.Ok(new BenchList([], new KitchenCapacity(0, 0, 15, 20))));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Null(state.ErrorMessage);
+
+        api.GetHandler = ct => Task.FromCanceled<Result<BenchList>>(ct);
+        await LoadAssertions.AssertCanceledAsync(state.LoadAsync, () => state.IsLoading);
+
+        api.GetHandler = _ => Task.FromException<Result<BenchList>>(new InvalidOperationException("Thrown failure."));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task LogbookLoadAsync_ClearsLoadingForFailureCancellationAndException()
+    {
+        var api = new FakeLogbookApi
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<Logbook>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
+        };
+        var state = new LogbookState(api);
+
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Temporary failure.", state.ErrorMessage);
+
+        api.GetHandler = _ => Task.FromResult(Result<Logbook>.Ok(new Logbook([])));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Null(state.ErrorMessage);
+
+        api.GetHandler = ct => Task.FromCanceled<Result<Logbook>>(ct);
+        await LoadAssertions.AssertCanceledAsync(state.LoadAsync, () => state.IsLoading);
+
+        api.GetHandler = _ => Task.FromException<Result<Logbook>>(new InvalidOperationException("Thrown failure."));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
     }
 }
 
 public class KitchenSetupStateTests
 {
     [Fact]
+    public async Task LoadAsync_ClearsLoadingForFailureCancellationAndException()
+    {
+        var api = new FakeSetupApi(null)
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<KitchenProfile?>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
+        };
+        var state = new KitchenSetupState(api, new FakeRefsApi());
+
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Temporary failure.", state.ErrorMessage);
+
+        api.GetHandler = _ => Task.FromResult(Result<KitchenProfile?>.Ok(
+            new KitchenProfile(1, "Repo", "/repo", "main", "", 15, 20, null)));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Null(state.ErrorMessage);
+
+        api.GetHandler = ct => Task.FromCanceled<Result<KitchenProfile?>>(ct);
+        await LoadAssertions.AssertCanceledAsync(state.LoadAsync, () => state.IsLoading);
+
+        api.GetHandler = _ => Task.FromException<Result<KitchenProfile?>>(
+            new InvalidOperationException("Thrown failure."));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
     public async Task LoadAsync_PreselectsSuggestedThenLocalRef()
     {
         var refs = new FakeRefsApi();
         var setupApi = new FakeSetupApi(null);
-        var state = new KitchenSetupState(setupApi, refs, new KitchenShellState(), new ToastsState());
+        var state = new KitchenSetupState(setupApi, refs);
 
         await state.LoadAsync(CancellationToken.None);
         Assert.Equal("main", state.DefaultBaseRef);
@@ -355,7 +773,7 @@ public class KitchenSetupStateTests
     [Fact]
     public async Task SaveAsync_RejectsInvalidLimits()
     {
-        var state = new KitchenSetupState(new FakeSetupApi(null), new FakeRefsApi(), new KitchenShellState(), new ToastsState());
+        var state = new KitchenSetupState(new FakeSetupApi(null), new FakeRefsApi());
         state.BenchWarningLimit = "0";
         state.BenchMaxLimit = "20";
 
@@ -368,7 +786,7 @@ public class KitchenSetupStateTests
     public async Task SaveAsync_AppliesValidRequest()
     {
         var setupApi = new FakeSetupApi(new KitchenProfile(1, "Repo", "/repo", "main", "echo hi", 10, 12, null));
-        var state = new KitchenSetupState(setupApi, new FakeRefsApi(), new KitchenShellState(), new ToastsState());
+        var state = new KitchenSetupState(setupApi, new FakeRefsApi());
         state.DefaultBaseRef = "main";
         state.SetupScript = "echo hi";
         state.BenchWarningLimit = "10";
@@ -385,25 +803,83 @@ public class KitchenSetupStateTests
 public class SettingsStateTests
 {
     [Fact]
+    public async Task LoadAsync_ClearsLoadingForFailureCancellationAndException()
+    {
+        var appSettings = new FakeAppSettingsApi
+        {
+            GetHandler = _ => Task.FromResult(
+                Result<AppSettings>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
+        };
+        var state = new SettingsState(new FakeSetupApi(null), appSettings);
+
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Temporary failure.", state.ErrorMessage);
+
+        appSettings.GetHandler = _ => Task.FromResult(Result<AppSettings>.Ok(new AppSettings("code", "terminal")));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Null(state.ErrorMessage);
+
+        appSettings.GetHandler = ct => Task.FromCanceled<Result<AppSettings>>(ct);
+        await LoadAssertions.AssertCanceledAsync(state.LoadAsync, () => state.IsLoading);
+
+        appSettings.GetHandler = _ => Task.FromException<Result<AppSettings>>(
+            new InvalidOperationException("Thrown failure."));
+        await state.LoadAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
     public async Task SaveAsync_SurfacesAppSettingsFailure()
     {
-        await using var toasts = new ToastsState();
         var appSettings = new FakeAppSettingsApi
         {
             SaveResult = Result.Fail(KitchenErrorCode.Unexpected, "Settings could not be saved.")
         };
-        var state = new SettingsState(new FakeSetupApi(null), appSettings, toasts);
+        var state = new SettingsState(new FakeSetupApi(null), appSettings);
 
         var saved = await state.SaveAsync();
 
         Assert.False(saved);
         Assert.Equal("Settings could not be saved.", state.SaveError);
-        Assert.Empty(toasts.Items);
     }
 }
 
 public class KitchenPickerStateTests
 {
+    [Fact]
+    public async Task LoadRecentAsync_ClearsLoadingForFailureCancellationAndException()
+    {
+        var runtime = new FakeKitchenRuntime
+        {
+            RecentHandler = _ => Task.FromResult(
+                Result<IReadOnlyList<RecentKitchen>>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
+        };
+        var state = new KitchenPickerState(runtime, _ => Task.FromResult(
+            new KitchenOpenResult(KitchenOpenStatus.Failed, null, null)));
+
+        await state.LoadRecentAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Temporary failure.", state.ErrorMessage);
+
+        runtime.RecentHandler = _ => Task.FromResult(
+            Result<IReadOnlyList<RecentKitchen>>.Ok(Array.Empty<RecentKitchen>()));
+        await state.LoadRecentAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Null(state.ErrorMessage);
+
+        runtime.RecentHandler = ct => Task.FromCanceled<Result<IReadOnlyList<RecentKitchen>>>(ct);
+        await LoadAssertions.AssertCanceledAsync(state.LoadRecentAsync, () => state.IsLoading);
+
+        runtime.RecentHandler = _ => Task.FromException<Result<IReadOnlyList<RecentKitchen>>>(
+            new InvalidOperationException("Thrown failure."));
+        await state.LoadRecentAsync(CancellationToken.None);
+        Assert.False(state.IsLoading);
+        Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
     [Fact]
     public async Task OpenFolderAsync_ShowsOpenFailure()
     {
@@ -425,21 +901,26 @@ public sealed class FakeKitchenRuntime : IKitchenRuntime
 {
     public IAppSettingsApi Settings => null!;
 
+    public Func<CancellationToken, Task<Result<IReadOnlyList<RecentKitchen>>>>? RecentHandler { get; set; }
+
     public Task<KitchenOpenResult> OpenKitchenAsync(string folderPath, CancellationToken ct) =>
         Task.FromResult(new KitchenOpenResult(KitchenOpenStatus.Failed, null, null));
 
     public Task CloseKitchenAsync() => Task.CompletedTask;
 
     public Task<Result<IReadOnlyList<RecentKitchen>>> GetRecentAsync(CancellationToken ct) =>
-        Task.FromResult(Result<IReadOnlyList<RecentKitchen>>.Ok(Array.Empty<RecentKitchen>()));
+        RecentHandler?.Invoke(ct)
+        ?? Task.FromResult(Result<IReadOnlyList<RecentKitchen>>.Ok(Array.Empty<RecentKitchen>()));
 }
 
 public sealed class FakeSetupApi(KitchenProfile? profile) : IKitchenSetupApi
 {
     public SaveKitchenSetupRequest? LastRequest { get; private set; }
 
+    public Func<CancellationToken, Task<Result<KitchenProfile?>>>? GetHandler { get; set; }
+
     public Task<Result<KitchenProfile?>> GetProfileAsync(CancellationToken ct) =>
-        Task.FromResult(Result<KitchenProfile?>.Ok(profile));
+        GetHandler?.Invoke(ct) ?? Task.FromResult(Result<KitchenProfile?>.Ok(profile));
 
     public Task<Result<KitchenProfile>> SaveSetupAsync(SaveKitchenSetupRequest request, CancellationToken ct)
     {
@@ -452,9 +933,34 @@ public sealed class FakeAppSettingsApi : IAppSettingsApi
 {
     public Result SaveResult { get; set; } = Result.Ok();
 
+    public Func<CancellationToken, Task<Result<AppSettings>>>? GetHandler { get; set; }
+
     public Task<Result<AppSettings>> GetAsync(CancellationToken ct) =>
-        Task.FromResult(Result<AppSettings>.Ok(new AppSettings(null, null)));
+        GetHandler?.Invoke(ct) ?? Task.FromResult(Result<AppSettings>.Ok(new AppSettings(null, null)));
 
     public Task<Result> SaveAsync(AppSettings settings, CancellationToken ct) =>
         Task.FromResult(SaveResult);
+}
+
+public static class LoadAssertions
+{
+    public static async Task AssertCanceledAsync(
+        Func<CancellationToken, Task> load,
+        Func<bool> isLoading)
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load(cancellation.Token));
+        Assert.False(isLoading());
+    }
+}
+
+public static class StateTestHelpers
+{
+    public static OrderDetail CreateOrderDetail(long number) =>
+        new(number, $"Order {number}", OrderStatus.Active, null, "main",
+            new BenchInfo(1, BenchState.Occupied, BenchHealth.Ok, "/benches/bench-001", number,
+                DateTimeOffset.UtcNow, null, null),
+            DateTimeOffset.UtcNow, null, null);
 }

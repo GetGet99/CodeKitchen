@@ -3,13 +3,11 @@ namespace CodeKitchen.FE.State;
 [QuickRefs("""
     bool IsLoading = true;
     string? ErrorMessage;
+    bool SetupRequired;
     `IReadOnlyList<OrderCard>` Active = `Array.Empty<OrderCard>()`;
     `IReadOnlyList<OrderCard>` Planned = `Array.Empty<OrderCard>()`;
     KitchenCapacity? Capacity;
     string? ActionError;
-    string NewOrderTitle = "";
-    bool CreateWithBench;
-    string? CreateError;
     long StartingOrderNumber;
     string StartBaseRef = "";
     `IReadOnlyList<string>` StartLocalBranches = `Array.Empty<string>()`;
@@ -22,100 +20,101 @@ public partial class OrderBoardState
     private readonly IGitRefsApi _refs;
     private readonly IWorkspaceApi _workspace;
     private readonly OperationFeedState _feed;
-    private readonly KitchenShellState _shell;
-    private readonly ToastsState _toasts;
 
-    public OrderBoardState(IOrderBoardApi board, IOrderApi orders, IGitRefsApi refs, IWorkspaceApi workspace, OperationFeedState feed, KitchenShellState shell, ToastsState toasts)
+    public OrderBoardState(
+        IOrderBoardApi board,
+        IOrderApi orders,
+        IGitRefsApi refs,
+        IWorkspaceApi workspace,
+        OperationFeedState feed)
     {
         _board = board;
         _orders = orders;
         _refs = refs;
         _workspace = workspace;
         _feed = feed;
-        _shell = shell;
-        _toasts = toasts;
     }
 
     public async Task LoadAsync(CancellationToken ct)
     {
-        var result = await _board.GetAsync(ct);
-        if (!result.IsSuccess)
+        IsLoading = true;
+        ErrorMessage = null;
+        SetupRequired = false;
+        try
         {
-            if (result.Error!.Code == KitchenErrorCode.SetupRequired)
+            var result = await _board.GetAsync(ct);
+            if (!result.IsSuccess)
             {
-                _shell.Navigate(KitchenPage.Setup);
+                SetupRequired = result.Error!.Code == KitchenErrorCode.SetupRequired;
+                if (!SetupRequired)
+                {
+                    ErrorMessage = KitchenErrorFormatter.Format(result.Error);
+                }
+
                 return;
             }
 
-            ErrorMessage = result.Error.Message;
-            return;
+            Active = result.Value!.Active;
+            Planned = result.Value.Planned;
+            Capacity = result.Value.Capacity;
         }
-
-        ErrorMessage = null;
-        Active = result.Value!.Active;
-        Planned = result.Value.Planned;
-        Capacity = result.Value.Capacity;
-        IsLoading = false;
-        _shell.SetKitchen(_shell.KitchenName ?? "Kitchen", result.Value.Capacity.OwnedBenches, result.Value.Capacity.WarningLimit);
-    }
-
-    public void OpenCreateDialog()
-    {
-        NewOrderTitle = "";
-        CreateWithBench = false;
-        CreateError = null;
-    }
-
-    public bool ValidateCreate()
-    {
-        CreateError = string.IsNullOrWhiteSpace(NewOrderTitle) ? "Enter an order title." : null;
-        return CreateError is null;
-    }
-
-    public async Task CreateAsync()
-    {
-        if (!ValidateCreate())
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return;
+            throw;
         }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
 
+    public async Task<bool> CreateAsync(string title, bool createWithBench)
+    {
         ActionError = null;
-        var result = await _orders.CreateAsync(new CreateOrderRequest(NewOrderTitle.Trim()), CancellationToken.None);
+        var result = await _orders.CreateAsync(
+            new CreateOrderRequest(title.Trim()),
+            CancellationToken.None);
         if (!result.IsSuccess)
         {
-            ActionError = BuildError(result.Error!);
-            _toasts.Add(ActionError);
-            return;
+            ActionError = KitchenErrorFormatter.Format(result.Error!);
+            return false;
         }
 
         var created = result.Value!;
-        if (CreateWithBench)
+        if (createWithBench)
         {
-            await StartAsync(new StartOrderRequest(created.Number, null));
+            var started = await StartAsync(new StartOrderRequest(created.Number, null));
+            if (!started)
+            {
+                await LoadAsync(CancellationToken.None);
+            }
+
+            return started;
         }
-        else
-        {
-            await LoadAsync(CancellationToken.None);
-            _toasts.Add($"Order #{created.Number:D3} created.");
-        }
+
+        await LoadAsync(CancellationToken.None);
+        return true;
     }
 
-    public async Task StartAsync(StartOrderRequest request)
+    public async Task<bool> StartAsync(StartOrderRequest request)
     {
         ActionError = null;
         var ok = await _feed.RunAsync($"Starting order #{request.OrderNumber:D3}", () => _orders.StartAsync(request));
         if (!ok)
         {
             ActionError = _feed.ErrorMessage;
-            _toasts.Add(_feed.ErrorMessage ?? "Start failed.");
-            return;
+            return false;
         }
 
         await LoadAsync(CancellationToken.None);
-        _toasts.Add($"Order #{request.OrderNumber:D3} is cooking.");
+        return true;
     }
 
-    public async Task FinishAsync(long orderNumber, FinishDisposition disposition)
+    public async Task<bool> FinishAsync(long orderNumber, FinishDisposition disposition)
     {
         ActionError = null;
         var label = disposition == FinishDisposition.Served ? "Serving" : "Abandoning";
@@ -123,59 +122,82 @@ public partial class OrderBoardState
         if (!ok)
         {
             ActionError = _feed.ErrorMessage;
-            _toasts.Add(_feed.ErrorMessage ?? $"{label} failed.");
-            return;
+            return false;
         }
 
         await LoadAsync(CancellationToken.None);
-        _toasts.Add($"Order #{orderNumber:D3} {disposition.ToString().ToLowerInvariant()}.");
+        return true;
     }
 
-    public async Task AbandonAndDiscardAsync(long orderNumber)
+    public async Task<bool> AbandonAndDiscardAsync(long orderNumber)
     {
         ActionError = null;
         var ok = await _feed.RunAsync($"Abandoning order #{orderNumber:D3} with discard", () => _orders.AbandonAndDiscardAsync(orderNumber));
         if (!ok)
         {
             ActionError = _feed.ErrorMessage;
-            _toasts.Add(_feed.ErrorMessage ?? "Abandon with discard failed.");
-            return;
+            return false;
         }
 
         await LoadAsync(CancellationToken.None);
-        _toasts.Add($"Order #{orderNumber:D3} abandoned.");
+        return true;
     }
 
-    public async Task OpenStartDialogAsync(long orderNumber)
+    public async Task<bool> OpenStartDialogAsync(long orderNumber)
     {
+        ActionError = null;
         StartingOrderNumber = orderNumber;
-        var refs = await _refs.GetAsync(CancellationToken.None);
-        if (refs.IsSuccess)
+        StartLocalBranches = Array.Empty<string>();
+        StartRemoteBranches = Array.Empty<RemoteRef>();
+        StartBaseRef = "";
+        try
         {
-            StartLocalBranches = refs.Value!.LocalBranches;
-            StartRemoteBranches = refs.Value.RemoteBranches;
-            StartBaseRef = refs.Value.DefaultBaseRef
-                ?? refs.Value.SuggestedDefaultRef
-                ?? refs.Value.LocalBranches.FirstOrDefault()
-                ?? "";
+            var refs = await _refs.GetAsync(CancellationToken.None);
+            if (!refs.IsSuccess)
+            {
+                ActionError = KitchenErrorFormatter.Format(refs.Error!);
+                return false;
+            }
+
+            var catalog = refs.Value!;
+            StartLocalBranches = catalog.LocalBranches;
+            StartRemoteBranches = catalog.RemoteBranches;
+            var branchOptions = catalog.LocalBranches
+                .Concat(catalog.RemoteBranches.Select(remote => remote.FullName))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (branchOptions.Length == 0)
+            {
+                ActionError = "No branches are available to start this order.";
+                return false;
+            }
+
+            var preferred = catalog.DefaultBaseRef
+                ?? catalog.SuggestedDefaultRef
+                ?? catalog.LocalBranches.FirstOrDefault();
+            StartBaseRef = preferred is not null && branchOptions.Contains(preferred, StringComparer.Ordinal)
+                ? preferred
+                : branchOptions[0];
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ActionError = ex.Message;
+            return false;
         }
     }
 
-    public void OpenOrderCard(OrderCard card) => _shell.OpenOrder(card.Number);
-
-    public async Task OpenBenchAsync(long benchNumber, WorkspaceTarget target)
+    public async Task<bool> OpenBenchAsync(long benchNumber, WorkspaceTarget target)
     {
         ActionError = null;
         var result = await _workspace.OpenBenchAsync(benchNumber, target);
         if (result.IsSuccess)
         {
-            return;
+            return true;
         }
 
-        ActionError = BuildError(result.Error!);
-        _toasts.Add(ActionError);
+        ActionError = KitchenErrorFormatter.Format(result.Error!);
+        return false;
     }
 
-    private static string BuildError(KitchenError error) =>
-        string.IsNullOrWhiteSpace(error.Hint) ? error.Message : $"{error.Message} {error.Hint}";
 }

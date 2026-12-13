@@ -7,6 +7,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private readonly IKitchenRuntime _runtime;
     private readonly WindowDialogService _dialogs;
     private readonly WindowFolderPickerService _folderPicker;
+    private readonly ILogger<KitchenUiComposition> _logger;
     private readonly KitchenShellState _shell = new();
     private readonly ToastsState _toasts = new();
     private IKitchenSession? _session;
@@ -15,15 +16,18 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private OperationFeedState? _operationFeed;
     private string? _currentFolder;
     private KitchenShell? _kitchenShell;
+    private KitchenPickerPage? _pickerPage;
 
     public KitchenUiComposition(
         IKitchenRuntime runtime,
         WindowDialogService dialogs,
-        WindowFolderPickerService folderPicker)
+        WindowFolderPickerService folderPicker,
+        ILogger<KitchenUiComposition> logger)
     {
         _runtime = runtime;
         _dialogs = dialogs;
         _folderPicker = folderPicker;
+        _logger = logger;
     }
 
     public event Action<UIElement>? ContentChanged;
@@ -33,7 +37,9 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         var opened = await OpenKitchenAsync(folder);
         if (opened.Status == KitchenOpenStatus.Opened && _session is not null)
         {
+            DisposePickerPage();
             ContentChanged?.Invoke(CreateKitchenShell());
+            await _kitchenShell!.ActivateCurrentPageAsync();
         }
 
         return opened;
@@ -43,10 +49,15 @@ public sealed class KitchenUiComposition : IAsyncDisposable
 
     public ToastsState Toasts => _toasts;
 
-    public UIElement CreatePicker() =>
-        new KitchenPickerPage(
+    public async Task<UIElement> CreatePickerAsync(CancellationToken ct)
+    {
+        DisposePickerPage();
+        _pickerPage = new KitchenPickerPage(
             new KitchenPickerState(_runtime, OpenFolderAsync),
-            _folderPicker).MarkupNode;
+            _folderPicker);
+        await _pickerPage.ActivateAsync(ct);
+        return _pickerPage.MarkupNode;
+    }
 
     public UIElement CreateKitchenShell()
     {
@@ -56,26 +67,26 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         feed.StartEvents();
         _operationFeed = feed;
 
-        var board = new OrderBoardState(session.Board, session.Orders, session.Refs, session.Workspace, feed, _shell, _toasts);
-        var benches = new BenchesState(session.Benches, feed, _shell, _toasts);
+        var board = new OrderBoardState(session.Board, session.Orders, session.Refs, session.Workspace, feed);
+        var benches = new BenchesState(session.Benches, feed);
         var logbook = new LogbookState(session.Logbook);
-        var orderDetails = new OrderDetailsState(session.Orders, feed, _shell, _toasts);
+        var orderDetails = new OrderDetailsState(session.Orders, feed);
 
         _eventsCts = new CancellationTokenSource();
         var token = _eventsCts.Token;
-        _eventLoop = RunEventLoopAsync(session, board, benches, logbook, token);
+        _eventLoop = RunEventLoopAsync(session, board, benches, logbook, orderDetails, token);
 
-        _kitchenShell?.Dispose();
         var kitchenShell = new KitchenShell(
             _shell,
-            new KitchenSetupState(session.Setup, session.Refs, _shell, _toasts),
+            new KitchenSetupState(session.Setup, session.Refs),
             board,
             orderDetails,
             benches,
             logbook,
-            new SettingsState(session.Setup, _runtime.Settings, _toasts),
+            new SettingsState(session.Setup, _runtime.Settings),
             feed,
-            _dialogs);
+            _dialogs,
+            _toasts);
         _kitchenShell = kitchenShell;
         kitchenShell.CloseKitchenRequested += CloseKitchenToPickerAsync;
         return kitchenShell.MarkupNode;
@@ -92,7 +103,6 @@ public sealed class KitchenUiComposition : IAsyncDisposable
 
         if (opened.Status == KitchenOpenStatus.Failed)
         {
-            _toasts.Add(opened.Error?.Message ?? "Could not open the kitchen.");
             return opened;
         }
 
@@ -103,13 +113,13 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         var profile = await _session.Setup.GetProfileAsync(CancellationToken.None);
         if (profile.IsSuccess && profile.Value is { } p)
         {
-            _shell.SetKitchen(p.Name, 0, p.BenchWarningLimit);
-            _shell.Navigate(KitchenPage.Board);
+            _shell.SetKitchen(p.Name);
+            _shell.SetRoute(KitchenPage.Board, null);
         }
         else
         {
-            _shell.SetKitchen("Kitchen", 0, 15);
-            _shell.Navigate(KitchenPage.Setup);
+            _shell.SetKitchen("Kitchen");
+            _shell.SetRoute(KitchenPage.Setup, null);
         }
 
         return opened;
@@ -125,11 +135,12 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         await OpenKitchenAsync(_currentFolder);
     }
 
-    private static async Task RunEventLoopAsync(
+    private async Task RunEventLoopAsync(
         IKitchenSession session,
         OrderBoardState board,
         BenchesState benches,
         LogbookState logbook,
+        OrderDetailsState orderDetails,
         CancellationToken ct)
     {
         try
@@ -140,6 +151,12 @@ public sealed class KitchenUiComposition : IAsyncDisposable
                 {
                     case OrderChanged changed:
                         await board.LoadAsync(ct);
+                        if (_shell.CurrentPage == KitchenPage.Order
+                            && _shell.SelectedOrderNumber == changed.OrderNumber)
+                        {
+                            await orderDetails.LoadAsync(changed.OrderNumber, ct);
+                        }
+
                         if (changed.Change == OrderChange.Finished)
                         {
                             await logbook.LoadAsync(ct);
@@ -160,6 +177,11 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The kitchen event stream stopped unexpectedly.");
+            _toasts.Add($"Kitchen updates stopped: {ex.Message}");
         }
     }
 
@@ -200,11 +222,16 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             finally
             {
                 _operationFeed = null;
-                _kitchenShell?.Dispose();
+                if (_kitchenShell is not null)
+                {
+                    await _kitchenShell.DisposeAsync();
+                }
+
                 _kitchenShell = null;
                 _session = null;
                 _currentFolder = null;
                 _shell.ClearKitchen();
+                _toasts.Clear();
             }
         }
     }
@@ -212,12 +239,19 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private async Task CloseKitchenToPickerAsync()
     {
         await CloseSessionAsync();
-        ContentChanged?.Invoke(CreatePicker());
+        ContentChanged?.Invoke(await CreatePickerAsync(CancellationToken.None));
+    }
+
+    private void DisposePickerPage()
+    {
+        _pickerPage?.DisposeEffects();
+        _pickerPage = null;
     }
 
     public async ValueTask DisposeAsync()
     {
         await CloseSessionAsync();
+        DisposePickerPage();
         await _toasts.DisposeAsync();
     }
 }

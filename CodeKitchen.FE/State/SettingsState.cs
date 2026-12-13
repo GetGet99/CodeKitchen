@@ -17,46 +17,56 @@ public partial class SettingsState
 {
     private readonly IKitchenSetupApi _setup;
     private readonly IAppSettingsApi _appSettings;
-    private readonly ToastsState _toasts;
 
-    public SettingsState(IKitchenSetupApi setup, IAppSettingsApi appSettings, ToastsState toasts)
+    public SettingsState(IKitchenSetupApi setup, IAppSettingsApi appSettings)
     {
         _setup = setup;
         _appSettings = appSettings;
-        _toasts = toasts;
     }
 
     public async Task LoadAsync(CancellationToken ct)
     {
         IsLoading = true;
         ErrorMessage = null;
-        var profileResult = await _setup.GetProfileAsync(ct);
-        if (!profileResult.IsSuccess)
+        try
         {
-            ErrorMessage = profileResult.Error!.Message;
+            var profileResult = await _setup.GetProfileAsync(ct);
+            if (!profileResult.IsSuccess)
+            {
+                ErrorMessage = KitchenErrorFormatter.Format(profileResult.Error!);
+                return;
+            }
+
+            var appResult = await _appSettings.GetAsync(ct);
+            if (!appResult.IsSuccess)
+            {
+                ErrorMessage = KitchenErrorFormatter.Format(appResult.Error!);
+                return;
+            }
+
+            Profile = profileResult.Value;
+            if (Profile is not null)
+            {
+                BenchWarningLimit = Profile.BenchWarningLimit.ToString();
+                BenchMaxLimit = Profile.BenchMaxLimit.ToString();
+                BenchRoot = Profile.BenchRoot ?? "";
+            }
+
+            EditorCommand = appResult.Value!.EditorCommand ?? "";
+            TerminalCommand = appResult.Value.TerminalCommand ?? "";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
             IsLoading = false;
-            return;
         }
-
-        var appResult = await _appSettings.GetAsync(ct);
-        if (!appResult.IsSuccess)
-        {
-            ErrorMessage = appResult.Error!.Message;
-            IsLoading = false;
-            return;
-        }
-
-        Profile = profileResult.Value;
-        if (Profile is not null)
-        {
-            BenchWarningLimit = Profile.BenchWarningLimit.ToString();
-            BenchMaxLimit = Profile.BenchMaxLimit.ToString();
-            BenchRoot = Profile.BenchRoot ?? "";
-        }
-
-        EditorCommand = appResult.Value!.EditorCommand ?? "";
-        TerminalCommand = appResult.Value.TerminalCommand ?? "";
-        IsLoading = false;
     }
 
     public async Task<bool> SaveAsync()
@@ -90,7 +100,7 @@ public partial class SettingsState
                 var setupResult = await _setup.SaveSetupAsync(request, CancellationToken.None);
                 if (!setupResult.IsSuccess)
                 {
-                    SaveError = BuildError(setupResult.Error!);
+                    SaveError = KitchenErrorFormatter.Format(setupResult.Error!);
                     return false;
                 }
 
@@ -103,12 +113,11 @@ public partial class SettingsState
                 CancellationToken.None);
             if (!appSettingsResult.IsSuccess)
             {
-                SaveError = BuildError(appSettingsResult.Error!);
+                SaveError = KitchenErrorFormatter.Format(appSettingsResult.Error!);
                 return false;
             }
 
             SaveSuccess = "Settings saved.";
-            _toasts.Add("Settings saved.");
             return true;
         }
         catch (Exception ex)
@@ -122,6 +131,4 @@ public partial class SettingsState
         }
     }
 
-    private static string BuildError(KitchenError error) =>
-        string.IsNullOrWhiteSpace(error.Hint) ? error.Message : $"{error.Message} {error.Hint}";
 }

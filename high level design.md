@@ -178,12 +178,13 @@ supported, so each operating system publishes on its own host.
 - Every library sets `IsAotCompatible=true`, which enables the trim and AOT analyzers.
 - The app sets `PublishAot=true`. `dotnet build` and `dotnet run` stay unchanged; only publish
   produces native code.
-- Construction is static. `KitchenUiComposition` creates pages and state models with `new`, and
-  QuickMarkup markup calls generated constructors. No `Activator.CreateInstance`, `Type.GetType`,
-  `Assembly.Load`, assembly scanning, runtime code generation, or `dynamic`.
+- Construction is static. `KitchenUiComposition` creates state models and the shell; the shell
+  creates route views with explicit `new` calls. QuickMarkup markup calls generated constructors.
+  No `Activator.CreateInstance`, `Type.GetType`, `Assembly.Load`, assembly scanning, runtime code
+  generation, or `dynamic`.
 - JSON uses a source-generated `JsonSerializerContext`; recovery records already do.
-- No `Frame.Navigate(Type)` or XAML type strings for product UI. The window content is a page
-  created by the composition root.
+- No `Frame.Navigate(Type)` or XAML type strings for product UI. The window content is the QuickMarkup
+  shell created by the composition root.
 - A dependency is accepted only when it is AOT-compatible. A package that needs reflection,
   dynamic code, or a runtime compiler is rejected even if it works in a JIT build.
 - Warnings from CodeKitchen code are defects. Uno's internal Win32, macOS, and WebView warnings are
@@ -218,12 +219,13 @@ Feature state models are plain C# classes, often with `[QuickRefs]`, not UI cont
 - `BenchesState` holds `BenchList`.
 - `LogbookState` holds finished orders.
 - `OperationFeedState` owns in-flight command tasks, progress banners, and error mapping.
-- `KitchenShellState` owns navigation, selected order, and window-level UI context.
+- `KitchenShellState` owns the active route and selected order; `KitchenShell` owns window-level UI
+  context.
 - `ToastsState` owns transient notifications.
 
-A page or component receives the model and DTOs by constructor/properties. QuickMarkup
-`provide`/`inject` is reserved for stable shell context such as the host window, navigation, and
-toasts. It is not a service locator for business services.
+A page or component receives stable dependencies and typed display data through constructors or
+required refs. Current pages pass shell context explicitly; `provide`/`inject` is reserved for stable
+shell context if a concrete need arises, never as a business-service locator.
 
 ### 4.2 Business layer (`CodeKitchen.Application`)
 
@@ -409,8 +411,9 @@ SetWindowContent(currentUi.CreateShell());
 
 `KitchenUiComposition` is the frontend composition root. It builds feature state models through
 their constructors, creates `KitchenShell` through its generated QuickMarkup constructor, and owns
-the models for the window lifetime. It never exposes an `IServiceProvider`. On window close or when
-another kitchen is opened, the app disposes the composition and calls
+the shell and models for the window lifetime. `KitchenShell` owns the active route view. Neither
+exposes an `IServiceProvider`. On window close or when another kitchen is opened, the app disposes
+the composition and calls
 `IKitchenRuntime.CloseKitchenAsync()`; the runtime owns the session and lease.
 `ActivatedExistingInstance` is a successful handoff, not an error, so the second process exits
 quietly.
@@ -449,8 +452,8 @@ Rules:
   container.
 - `[QuickRefs]` state models keep their hand-written constructors and are ordinary DI targets; the
   source generator does not replace them.
-- `provide`/`inject` remains limited to stable shell context (`HostWindow`, `KitchenShellState`,
-  `ToastsState`). It is not a business-service locator.
+- `provide`/`inject` is reserved for stable shell context if a concrete need arises. It is not a
+  business-service locator.
 
 v0 uses explicit composition in `KitchenUiComposition`; the graph is small enough that a container
 would add indirection without removing code. If the graph grows, a per-kitchen `ServiceCollection`
@@ -1630,183 +1633,126 @@ only local session metadata is persisted.
 
 | UI | State model | APIs used |
 | --- | --- | --- |
-| Kitchen picker | `KitchenPickerState` | `IKitchenRuntime` recent kitchens |
-| Setup dialog | `KitchenSetupState` | `IKitchenSetupApi`, `IGitRefsApi` |
-| Shell / sidebar | `KitchenShellState` | events, activation |
+| Kitchen picker | `KitchenPickerState` | recent kitchens and folder opening |
+| Kitchen setup | `KitchenSetupState` | `IKitchenSetupApi`, `IGitRefsApi` |
+| Shell navigation | `KitchenShellState` | route and selected-order state |
 | Order board | `OrderBoardState` | `IOrderBoardApi`, `IOrderApi` |
-| Order details | `OrderDetailsState` | `IOrderApi`, `IBenchApi` |
+| Order details | `OrderDetailsState` | `IOrderApi` |
 | Benches | `BenchesState` | `IBenchApi` |
 | Logbook | `LogbookState` | `ILogbookApi` |
 | Settings | `SettingsState` | `IKitchenSetupApi`, `IAppSettingsApi` |
-| Operation banner | `OperationFeedState` | `IKitchenEvents`, `IOperationApi` |
+| Operation feed | `OperationFeedState` | `IKitchenEvents`, `IOperationApi` |
 
-Pages do not call each other's state models. Shell navigation is the only shared UI state.
+Pages do not call each other's state models. Feature states own API-backed data and commands;
+`KitchenShellState` owns the active route and selected order number.
 
-### 11.2 Shell
+### 11.2 Composition, shell, and page lifetime
 
-`KitchenUiComposition` creates the feature state models and passes them to `KitchenShell`:
+`KitchenUiComposition` creates per-kitchen state models, the operation feed, and `KitchenShell`. It
+owns the shell lifetime. `KitchenShell` owns the active route view: it creates a page on each route
+entry, activates it, and disposes it when leaving. The state models remain alive across navigation
+and are recreated when the kitchen changes.
 
-- `OrderBoardState`, `OrderDetailsState`, `BenchesState`, `LogbookState`, `SettingsState`.
-- `OperationFeedState`.
-- `IKitchenActivationApi` for the focus-existing pump.
-- Host `Window`.
-- UI-only `ToastsState` and navigation.
+A page raises a typed navigation request. The shell serializes route transitions, cancels a
+superseded activation, updates route state, selects the view, and awaits its `ActivateAsync`. The
+order page reads the selected order number on every activation. `OrderDetailsState` uses a request
+generation to prevent stale results from replacing a newer selection. Pages and states do not
+navigate directly.
 
-The shell passes each page the model and DTOs it needs through page constructors or markup
-constructor arguments. It does not pass the whole session into a card. Components receive a DTO and
-an event/callback; the page model owns the API call.
+Dependencies are passed through explicit QuickMarkup constructors. Feature components receive only
+typed data and callbacks. The window-bound dialog helper is passed to pages that show dialogs; no
+service locator is used. `provide`/`inject` is not needed for the current page tree.
 
-QuickMarkup `provide`/`inject` is used for:
+The composition owns targeted event refreshes. Order changes reload the board and matching open
+order, finished orders reload the logbook, and bench changes reload benches and board capacity.
+These subscriptions are cancelled and awaited when the kitchen closes.
 
-- `HostWindow`, for dialogs and pickers on Windows.
-- `KitchenShellState`, for navigation.
-- `ToastsState`.
+### 11.3 Operation feed and transient notices
 
-It is not used as a substitute for constructor injection inside feature models.
+Starting an order may take time. `OperationFeedState` owns long-running command observation, current
+progress, the operation log tail, and operation-event updates. It stays alive when the user changes
+pages and stops its event subscription when the kitchen closes. Expected operation failures are
+shown in the shell feed; unexpected event-loop failures are logged and reported there. Removing
+unused benches has page-local progress and a per-bench result summary.
 
-The shell also starts one cancellable pump over `IKitchenActivationApi` and raises the window on
-each request. The pump is cancelled and awaited when the shell composition is disposed; activation
-failures are logged, not shown as errors because the running window is already the destination.
+`ToastsState` is UI-only. Pages raise transient success notices after successful user actions. Load
+and command failures remain visible inline or in the operation feed so the user retains their detail
+and retry path.
 
-### 11.3 Operation feed
+`IKitchenEvents` is a broadcast, not a work queue. Each subscriber has its own enumeration; slow
+subscribers must not block the publisher. Notifications may be coalesced because they mean
+"refetch this target".
 
-Starting an order or removing a bench can take a long time. `OperationFeedState`:
+### 11.4 Order board
 
-- Starts the command and tracks the task explicitly. No `_ =` and no `async void`.
-- Is the only path for long-running mutations; cards and pages call it instead of the feature API
-  directly, so the work survives navigation.
-- Shows an operation banner with the current step and expandable log tail.
-- Subscribes to `IKitchenEvents` for `OperationChanged`.
-- Observes exceptions and maps them once to an inline error plus a toast.
-- Keeps the task alive if the user navigates to another page.
-- Stops gracefully when the kitchen session is disposed.
+- The board shows active orders first, planned orders second, and the New Order action aligned left.
+- Active cards show status, bench/branch metadata, workspace actions, and the served/abandon actions.
+  Dirty or missing benches require the confirmed discard-and-abandon flow.
+- Planned cards provide open, start, choose-base, and abandon actions as distinct keyboard targets.
+- Start is disabled with an explanation when `KitchenCapacity` indicates neither a selectable bench
+  nor room to create one. The application revalidates capacity when the command runs.
+- Cards are keyed by order number. The board loads on activation and targeted events; it does not poll.
+- Create supports the v0 title and optional "Give this order a bench now" flow. If starting fails,
+  the created planned order remains and the error is shown.
 
-The application operation continues even if the UI navigates away because the work is owned by the
-API call, not by the page. If the whole app closes, the operation row remains and reconciliation
-marks it interrupted on next open.
+### 11.5 Setup and dialogs
 
-`IKitchenEvents` is a broadcast to all subscribers, not a work queue with competing consumers. Each
-`ReadAllAsync` caller gets its own subscription, and disposing the enumeration unsubscribes. A slow
-subscriber must never block the publisher; notifications may be coalesced because an event only
-means "refetch this target". The shell owns one pump per interested feature model and cancels it
-with the session.
+Setup chooses the saved default ref or suggests `RefCatalog.SuggestedDefaultRef`, then the first
+local branch. The user may type a remote-tracking ref. The application remains authoritative for ref
+validation. The optional setup script runs on bench activation, not while saving setup.
 
-### 11.4 Board behavior
-
-- The board shows both planned and active orders. The sidebar's order list shows active orders only;
-  finished orders live in the Logbook.
-- Active cards first, then planned cards, then the new-order button aligned left.
-- Active cards show status, bench, branch, bench commands, and the primary "Mark as served" split
-  button. v0 dropdown contains "Abandon"; if the bench is dirty, its confirmation offers
-  "Discard changes and abandon".
-- Bench commands: open order details, open in terminal, open in editor, open in file manager.
-- Planned cards show the title, a Start split button, and a secondary Abandon action. The split
-  dropdown opens the base branch picker.
-- Start is disabled with a tooltip when the board's `KitchenCapacity` shows no bench can be obtained.
-- Cards hitbox opens the order page. Action buttons use `AutomationProperties.AutomationId` for
-  reliable UI tests.
-- The board does not poll. It loads on open, applies returned DTOs, and reacts to events.
-
-### 11.5 Order creation and start dialogs
-
-- Create dialog: title only in v0; checkbox "Give this order a bench now".
-- If checked: create then start. If start fails, the planned order remains and the error is shown.
-- Setup dialog: preselect the saved default ref, else `RefCatalog.SuggestedDefaultRef` from
-  `origin/HEAD`, else the first local branch.
-- Start dialog: list local and remote-tracking refs from `RefCatalog`, preselect the kitchen default.
-- The dialog does not run git. It submits a ref string and the application validates it.
+Create and start use awaited native `ContentDialog`s with typed QuickMarkup form content. Dialog
+drafts reset on open and remain intact after validation errors. Destructive confirmations default
+to Cancel/Close. Dialogs use the owning window's helper so `XamlRoot` is set.
 
 ### 11.6 Benches and Logbook
 
-- Benches list shows number, state, health, assigned order, and a manage menu.
-- Available + healthy: Delete, Release ownership.
-- Dirty/missing: Recheck, Release ownership; delete only after explicit confirmation.
-- Occupied: navigate to order.
-- Sidebar shows a warning indicator when `OwnedBenches >= WarningLimit`.
-- "Remove all unused benches" reports successes and failures per bench.
-- Logbook shows finished orders; v0 has no recall/delete UI.
+- Benches use compact rows with number, state, health, assigned order, and diagnostics.
+- Recheck and ownership actions are raised by the row and executed by the page/state boundary.
+- Remove and release require explicit confirmation. The page shows capacity once and reports each
+  unused-bench removal result.
+- The Logbook lists finished orders and provides a clear action to open order details. v0 has no
+  recall or delete controls.
 
 ### 11.7 Frontend state rules
 
-- `KitchenUiComposition` creates state models when the kitchen opens; pages and cards never construct
-  their dependencies or fetch them from a service locator.
-- Constructor parameters carry stable dependencies; reactive refs carry changing data. A component
-  does not treat a constructor argument as reactive.
-- State models are recreated when the kitchen changes.
-- No DTO is mutated in place; replace the DTO in the reactive list.
-- Collections use `ReactiveList<T>` or an observable source with keyed `foreach` to avoid rebuilding
-  every card.
-- Loading, empty, error, and busy states are explicit; a page never shows stale data as if it were
-  current.
-- Errors are shown inline with `Message`, expandable `Detail`, and `Hint`; transient notices use
-  toasts. There is no silent failure.
-
-A state model stays small and owns only its screen:
-
-```csharp
-[QuickRefs("""
-    bool IsLoading = true;
-    string? ErrorMessage;
-    `IReadOnlyList<OrderCard>` Active = `Array.Empty<OrderCard>()`;
-    `IReadOnlyList<OrderCard>` Planned = `Array.Empty<OrderCard>()`;
-    `KitchenCapacity?` Capacity;
-    """)]
-partial class OrderBoardState
-{
-    readonly IOrderBoardApi _board;
-
-    public OrderBoardState(IOrderBoardApi board) => _board = board;
-
-    public async Task LoadAsync(CancellationToken ct)
-    {
-        IsLoading = true;
-        var result = await _board.GetAsync(ct);
-        IsLoading = false;
-
-        if (!result.IsSuccess)
-        {
-            ErrorMessage = result.Error!.Message;
-            return;
-        }
-
-        ErrorMessage = null;
-        Active = result.Value!.Active;
-        Planned = result.Value.Planned;
-        Capacity = result.Value.Capacity;
-    }
-}
-```
-
-Pages bind to these values and call `LoadAsync`; cards receive a DTO and a callback for actions. A
-card never calls an API directly.
+- State models are created when a kitchen opens; page views are recreated on route entry. Neither
+  pages nor feature components resolve services.
+- Constructor parameters carry stable dependencies. Reactive refs carry changing data.
+- State models replace DTO references instead of mutating DTOs in place. Repeated collections use
+  keyed rendering.
+- Loads clear the prior error, set `IsLoading`, and clear loading in `finally` on every exit path.
+  Superseded cancellation is not shown as a user-facing failure.
+- A failed refresh retains the last successful DTO. Changing the selected order clears the old DTO;
+  a request generation prevents older loads from winning a race.
+- `SetupRequired` is state, not navigation. The active page reports it and the shell decides whether
+  to redirect to setup.
+- Expected API errors display the message, detail, and hint together. Retry repeats the same load.
+  Transient success notices are raised at the page boundary; errors are not converted to toasts.
+- Busy state for mutations is distinct from page load state. Long-running operations use the shared
+  operation feed.
 
 ### 11.8 Settings
 
-v0 Settings edits the kitchen profile (default base ref, setup script, bench warning/max limits,
-bench root) through `IKitchenSetupApi`, and the app-level editor/terminal commands through
-`IAppSettingsApi`. Saving re-validates the default ref and the limit relationship. Changing the
-bench root does not move existing benches.
-
-Editing the setup script does not run it. It takes effect on the next bench activation.
+Settings edits bench warning/max limits and bench root through `IKitchenSetupApi`, and the app-level
+editor/terminal commands through `IAppSettingsApi`. The application revalidates the limit relationship.
+Changing the bench root does not move existing benches. Settings changes do not run the setup script;
+it takes effect on the next bench activation.
 
 ### 11.9 Visual design: Fluent first
 
-The UI follows the native WinUI/Fluent look. Native styling is the default; custom styling needs a
-reason.
+The UI uses native WinUI/Fluent controls and their platform-aware default behavior. `KitchenTheme`
+provides semantic theme brushes; `KitchenMetrics` names recurring dimensions and typography roles.
+Information-surface backgrounds and strokes are reserved for non-interactive content.
 
-- Use built-in controls and their default styles: `NavigationView`, `SplitButton`, `ContentDialog`,
-  `InfoBar`, `ProgressRing`, `MenuFlyout`, `ListView`.
-- Use theme resources for colors, brushes, spacing, and typography. No hex colors, custom brushes, or
-  hardcoded pixel sizes when a theme resource exists.
-- Support light, dark, and high contrast. Never assume a specific background or foreground color.
-- Do not apply Card background or Card stroke to interactive controls; that deviates from Fluent.
+- Use native `NavigationView`, `SplitButton`, `ContentDialog`, `ProgressRing`, `MenuFlyout`, and
+  list controls where they fit the task.
+- Support light, dark, and high-contrast modes. Never assume a fixed foreground or background.
 - Use built-in `FontIcon`/`SymbolIcon` glyphs instead of image assets for actions and status.
-- Let layout size itself with auto/star sizing and standard spacing; do not hardcode widths to match
-  a screenshot.
-- Use only built-in motion (`ProgressRing`, theme transitions).
-- Every action has `AutomationProperties.AutomationId`, a keyboard path, and a visible focus state.
-- If a custom visual is truly necessary, keep it to the status glyphs and document why next to the
-  style.
+- Prefer auto/star sizing and wrapping over fixed page-wide widths. Repeated card widths are bounded
+  by named metrics.
+- Use built-in motion. Every action has an automation ID, keyboard access, and visible focus.
+- Status is conveyed with text or a glyph as well as semantic color.
 
 These rules apply equally inside QuickMarkup markup; a custom brush in markup is the same violation
 as one in C#.
@@ -1951,7 +1897,7 @@ gains a second writer, the gate must move to a cross-process primitive.
 
 UI behavior is verified with the Uno app tooling against a temporary repository:
 
-- First run -> setup dialog -> board, with `origin/HEAD` preselected when present.
+- First run -> kitchen setup page -> board, with `origin/HEAD` suggested when present.
 - Create planned order.
 - Start with default base, custom base, and remote base.
 - Start at the limit with and without an available bench.
@@ -1962,6 +1908,10 @@ UI behavior is verified with the Uno app tooling against a temporary repository:
 - Remove a bench and verify the worktree is gone.
 - Open another kitchen and verify the old composition and state models are disposed.
 - Second instance focus-existing handoff, or its lock-error fallback.
+- Revisit each page and retry load failures. Open two different orders in sequence and verify the
+  details page never displays the previous order.
+- Check operation progress across route changes, plus keyboard navigation, theme modes, and narrow
+  desktop widths.
 
 ### 14.7 Native AOT verification
 
@@ -2079,8 +2029,8 @@ persistence written in steps 1-5 stay for v1.
   infrastructure types.
 - The UI project is renamed `CodeKitchen.FE`; the application title and executable remain
   `CodeKitchen`.
-- `KitchenUiComposition` is the frontend composition root. It constructs state models and pages and
-  owns their lifetime; QuickMarkup components never see an `IServiceProvider`.
+- `KitchenUiComposition` is the frontend composition root. It constructs per-kitchen states and the
+  shell; the shell creates and disposes route views. QuickMarkup components never see a provider.
 - QuickMarkup constructor parameters are the frontend injection point. Constructor args carry stable
   dependencies; reactive refs carry changing data.
 - `provide`/`inject` is reserved for stable shell context, not business services.
@@ -2153,230 +2103,3 @@ CodeKitchen-specific guardrails:
   arguments. Do not add a service locator, a god provider, or an `IServiceProvider` in a component.
 
 ---
-
-## Appendix A: File structure
-
-```text
-CodeKitchen/
-  AGENTS.md
-  CodeKitchen.slnx
-  Directory.Build.props
-  Directory.Packages.props
-  global.json
-
-  CodeKitchen.Contracts/
-    Api/
-      IKitchenRuntime.cs
-      IKitchenSession.cs
-      IKitchenSetupApi.cs
-      IOrderBoardApi.cs
-      IOrderApi.cs
-      IBenchApi.cs
-      ILogbookApi.cs
-      IGitRefsApi.cs
-      IWorkspaceApi.cs
-      IOperationApi.cs
-      IKitchenEvents.cs
-      IKitchenActivationApi.cs
-      IAppSettingsApi.cs
-    Common/
-      Result.cs
-      KitchenError.cs
-      KitchenErrorCode.cs
-    Kitchens/
-      KitchenProfile.cs
-      KitchenOpenResult.cs
-      KitchenActivationRequest.cs
-      RecentKitchen.cs
-      AppSettings.cs
-      SaveKitchenSetupRequest.cs
-    Orders/
-      OrderStatus.cs
-      OrderCard.cs
-      OrderDetail.cs
-      OrderBoard.cs
-      KitchenCapacity.cs
-      CreateOrderRequest.cs
-      StartOrderRequest.cs
-      FinishOrderRequest.cs
-    Benches/
-      BenchState.cs
-      BenchHealth.cs
-      BenchInfo.cs
-      BenchList.cs
-      BenchRemovalReport.cs
-    Git/
-      RefCatalog.cs
-      RemoteRef.cs
-    Operations/
-      OperationInfo.cs
-    Events/
-      KitchenEvent.cs
-
-  CodeKitchen.Agents/                 (v1)
-    Acp/
-    OpenCode/
-    DependencyInjection.cs
-
-  CodeKitchen.Application/
-    Domain/
-      Kitchens/
-        Kitchen.cs
-        KitchenSetup.cs
-      Orders/
-        Order.cs
-        OrderLifecycle.cs
-        OrderBranchName.cs
-      Benches/
-        Bench.cs
-        BenchLifecycle.cs
-      Operations/
-        OperationRecord.cs
-        OperationStart.cs
-    Abstractions/
-      Persistence/
-        IKitchenRegistry.cs
-        IAppSettingsStore.cs
-        IKitchenRepository.cs
-        IOrderRepository.cs
-        IBenchRepository.cs
-        IOperationRepository.cs
-        IUnitOfWork.cs
-        IUnitOfWorkFactory.cs
-      Git/
-        IGitProbe.cs
-        IGitBranches.cs
-        IGitWorktrees.cs
-        GitResult.cs
-        WorktreeInfo.cs
-        WorktreeStatus.cs
-      Platform/
-        IProcessRunner.cs
-        IFileSystem.cs
-        IClock.cs
-        IKitchenPathLayout.cs
-        IKitchenInstanceCoordinator.cs
-        IWorkspaceLauncher.cs
-        IOperationLogStore.cs
-      Operations/
-        IOperationJournal.cs
-      Events/
-        IKitchenEventPublisher.cs
-    UseCases/
-      Kitchens/
-        OpenKitchenHandler.cs
-        OpenKitchenContext.cs
-        SaveKitchenSetupHandler.cs
-        ReconcileKitchenHandler.cs
-      Orders/
-        CreateOrderHandler.cs
-        StartOrderHandler.cs
-        FinishOrderHandler.cs
-        OrderBoardQuery.cs
-        OrderDetailsQuery.cs
-      Benches/
-        BenchListQuery.cs
-        RemoveBenchHandler.cs
-        ReleaseBenchOwnershipHandler.cs
-        RemoveUnusedBenchesHandler.cs
-      Operations/
-        OperationJournal.cs
-      Git/
-        ListRefsQuery.cs
-        BaseRefResolver.cs
-    Mapping/
-      OrderMapping.cs
-      BenchMapping.cs
-    KitchenSession.cs
-    DependencyInjection.cs
-
-  CodeKitchen.Storage.Sqlite/
-    Migrations/
-      Global/001_initial.sql
-      Kitchen/001_initial.sql
-    SqliteConnectionFactory.cs
-    SqliteSchemaMigrator.cs
-    SqliteKitchenRegistry.cs
-    SqliteAppSettingsStore.cs
-    SqliteUnitOfWork.cs
-    Repositories/
-      KitchenRepository.cs
-      OrderRepository.cs
-      BenchRepository.cs
-      OperationRepository.cs
-    DependencyInjection.cs
-
-  CodeKitchen.Git/
-    GitProcess.cs
-    GitResultFactory.cs
-    GitProbe.cs
-    GitBranches.cs
-    GitWorktrees.cs
-    Parsing/
-      WorktreeListParser.cs
-      RefNameParser.cs
-    DependencyInjection.cs
-
-  CodeKitchen.Platform/
-    ProcessRunner.cs
-    ShellRunner.cs
-    FileSystem.cs
-    SystemClock.cs
-    KitchenPathLayout.cs
-    KitchenInstanceCoordinator.cs
-    WorkspaceLauncher.cs
-    OperationLogStore.cs
-    DependencyInjection.cs
-
-  CodeKitchen.Hosting/
-    CodeKitchenRuntime.cs
-    KitchenSessionFactory.cs
-    KitchenContext.cs
-    AppSettingsApi.cs
-    DependencyInjection.cs
-
-  CodeKitchen.FE/
-    App.xaml.cs
-    MainPage.cs
-    Composition/KitchenUiComposition.cs
-    Pages/
-      Picker/KitchenPickerPage.cs
-      Setup/KitchenSetupDialog.cs
-      Shell/KitchenShell.cs
-      Shell/Sidebar.cs
-      Board/OrderBoardPage.cs
-      Board/OrderCard.cs
-      Board/CreateOrderDialog.cs
-      Board/StartOrderDialog.cs
-      Order/OrderPage.cs
-      Benches/BenchesPage.cs
-      Logbook/LogbookPage.cs
-      Settings/SettingsPage.cs
-    Components/
-      OrderStatusIcon.cs
-      BenchCommands.cs
-      OperationBanner.cs
-      ConfirmDialog.cs
-      EmptyState.cs
-      ErrorView.cs
-    State/
-      KitchenPickerState.cs
-      KitchenSetupState.cs
-      KitchenShellState.cs
-      OrderBoardState.cs
-      OrderDetailsState.cs
-      BenchesState.cs
-      LogbookState.cs
-      OperationFeedState.cs
-      SettingsState.cs
-      ToastsState.cs
-    Services/
-      Navigation.cs
-
-  tests/
-    CodeKitchen.Application.Tests/
-    CodeKitchen.Git.Tests/
-    CodeKitchen.Storage.Tests/
-    CodeKitchen.Hosting.Tests/
-    CodeKitchen.Architecture.Tests/
-```

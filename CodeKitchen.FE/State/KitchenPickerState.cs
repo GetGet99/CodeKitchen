@@ -22,15 +22,29 @@ public partial class KitchenPickerState
     {
         IsLoading = true;
         ErrorMessage = null;
-        var result = await _runtime.GetRecentAsync(ct);
-        IsLoading = false;
-        if (!result.IsSuccess)
+        try
         {
-            ErrorMessage = result.Error!.Message;
-            return;
-        }
+            var result = await _runtime.GetRecentAsync(ct);
+            if (!result.IsSuccess)
+            {
+                ErrorMessage = KitchenErrorFormatter.Format(result.Error!);
+                return;
+            }
 
-        Recents = result.Value!;
+            Recents = result.Value!;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
     }
 
     public async Task<bool> OpenFolderAsync(string folderPath)
@@ -51,8 +65,9 @@ public partial class KitchenPickerState
                 return true;
             }
 
-            OpenError = opened.Error?.Message
-                ?? "This kitchen is already open in another CodeKitchen window.";
+            OpenError = opened.Error is { } error
+                ? KitchenErrorFormatter.Format(error)
+                : "This kitchen is already open in another CodeKitchen window.";
             return false;
         }
         catch (Exception ex)

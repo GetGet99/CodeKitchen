@@ -4,36 +4,46 @@ namespace CodeKitchen.FE.Pages.Settings;
 
 [QuickMarkup("""
     <root>
-        <StackPanel Spacing=16 MaxWidth=720 @Loaded+=`await LoadOnceAsync()`>
-            <TextBlock Text="Settings" FontSize=28 FontWeight=`FontWeights.SemiBold` />
-            <ProgressRing Visibility=`Vis(IsLoading)` IsActive=true />
-            <TextBlock Visibility=`Vis(ErrorMessage is not null)` Text=`ErrorMessage` Foreground=`errorBrush` />
-            <TextBlock Text="Kitchen" FontWeight=`FontWeights.SemiBold` />
-            <StackPanel Orientation=Horizontal Spacing=12>
-                <NumberBox Header="Bench warning limit" Minimum=1 Width=220
-                           AutomationProperties.AutomationId="SettingsWarningLimit"
-                           Value<=>`WarningLimitValue` />
-                <NumberBox Header="Bench maximum limit" Minimum=1 Width=220
-                           AutomationProperties.AutomationId="SettingsMaxLimit"
-                           Value<=>`MaxLimitValue` />
-            </StackPanel>
-            <TextBox Header="Bench root (optional)" PlaceholderText="~/.codekitchen/benches"
-                     AutomationProperties.AutomationId="SettingsBenchRoot"
-                     Text<=>`BenchRootValue` />
-            <TextBlock Text="Applications" FontWeight=`FontWeights.SemiBold` />
-            <TextBox Header="Editor command" PlaceholderText="code"
-                     AutomationProperties.AutomationId="SettingsEditor"
-                     Text<=>`EditorCommandValue` />
-            <TextBox Header="Terminal command" PlaceholderText="Auto-detect or e.g. gnome-terminal"
-                     AutomationProperties.AutomationId="SettingsTerminal"
-                     Text<=>`TerminalCommandValue` />
-            <TextBlock Visibility=`Vis(SaveError is not null)` Text=`SaveError` Foreground=`errorBrush` />
-            <TextBlock Visibility=`Vis(SaveSuccess is not null)` Text=`SaveSuccess` Foreground=`successBrush` />
-            <StackPanel Orientation=Horizontal Spacing=8>
-                <Button Content="Save settings" AutomationProperties.AutomationId="SettingsSave"
-                        IsEnabled=`!IsSaving`
-                        @Click+=`await SaveAsync()` />
-                <ProgressRing IsActive=`IsSaving` Width=20 Height=20 />
+        <StackPanel Spacing=`KitchenMetrics.SectionGap` MaxWidth=`KitchenMetrics.ContentMaxWidth`>
+            <PageHeading Title="Settings" />
+            <LoadingState Label="Loading settings…" IsActive=`IsLoading`
+                          Visibility=`Vis(IsLoading)` />
+            <InlineError Message=`ErrorMessage ?? ""` Visibility=`Vis(ErrorMessage is not null)` />
+            <Button Content="Retry" AutomationProperties.AutomationId="SettingsRetry"
+                    HorizontalAlignment=Left Visibility=`Vis(ErrorMessage is not null)`
+                    @Click+=`await RetryAsync()` />
+            <StackPanel Spacing=`KitchenMetrics.SectionGap`
+                        Visibility=`Vis(!IsLoading && ErrorMessage is null)`>
+                <SectionHeading Title="Kitchen" />
+                <StackPanel Spacing=`KitchenMetrics.ControlGap`>
+                    <NumberBox Header="Bench warning limit" Minimum=1 Width=`KitchenMetrics.FormFieldWidth`
+                               AutomationProperties.AutomationId="SettingsWarningLimit"
+                               Value<=>`WarningLimitValue` />
+                    <NumberBox Header="Bench maximum limit" Minimum=1 Width=`KitchenMetrics.FormFieldWidth`
+                               AutomationProperties.AutomationId="SettingsMaxLimit"
+                               Value<=>`MaxLimitValue` />
+                </StackPanel>
+                <TextBox Header="Bench root (optional)" PlaceholderText="~/.codekitchen/benches"
+                         AutomationProperties.AutomationId="SettingsBenchRoot"
+                         Text<=>`BenchRootValue` />
+                <SectionHeading Title="Applications" />
+                <TextBox Header="Editor command" PlaceholderText="code"
+                         AutomationProperties.AutomationId="SettingsEditor"
+                         Text<=>`EditorCommandValue` />
+                <TextBox Header="Terminal command" PlaceholderText="Auto-detect or e.g. gnome-terminal"
+                         AutomationProperties.AutomationId="SettingsTerminal"
+                         Text<=>`TerminalCommandValue` />
+                <InlineError Message=`SaveError ?? ""` Visibility=`Vis(SaveError is not null)` />
+                <StatusLabel Label=`SaveSuccess ?? ""` Tone=`StatusTone.Success`
+                             Icon=`Symbol.CheckMark` Visibility=`Vis(SaveSuccess is not null)` />
+                <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
+                    <Button Content="Save settings" AutomationProperties.AutomationId="SettingsSave"
+                            IsEnabled=`!IsSaving`
+                            @Click+=`await SaveAsync()` />
+                    <ProgressRing IsActive=`IsSaving`
+                                  Width=`KitchenMetrics.ProgressIndicatorSize`
+                                  Height=`KitchenMetrics.ProgressIndicatorSize` />
+                </StackPanel>
             </StackPanel>
         </StackPanel>
     </root>
@@ -41,10 +51,7 @@ namespace CodeKitchen.FE.Pages.Settings;
 public sealed partial class SettingsPage : IQuickMarkupComponent<UIElement>
 {
     private SettingsState state = null!;
-    private bool _hasLoaded;
-
-    private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
-    private Brush successBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBrush"];
+    private ToastsState toasts = null!;
 
     private bool IsLoading => state.IsLoading;
     private string? ErrorMessage => state.ErrorMessage;
@@ -85,30 +92,22 @@ public sealed partial class SettingsPage : IQuickMarkupComponent<UIElement>
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
     [QuickMarkupConstructor]
-    private void Ctor(SettingsState settingsState)
+    private void Ctor(SettingsState settingsState, ToastsState toastState)
     {
         state = settingsState;
-        Init(settingsState);
+        toasts = toastState;
+        Init(settingsState, toastState);
     }
 
-    private async Task LoadAsync()
-    {
-        await state.LoadAsync(CancellationToken.None);
-    }
+    public Task ActivateAsync(CancellationToken ct) => state.LoadAsync(ct);
 
-    private async Task LoadOnceAsync()
-    {
-        if (_hasLoaded)
-        {
-            return;
-        }
-
-        _hasLoaded = true;
-        await LoadAsync();
-    }
+    private Task RetryAsync() => state.LoadAsync(CancellationToken.None);
 
     private async Task SaveAsync()
     {
-        await state.SaveAsync();
+        if (await state.SaveAsync())
+        {
+            toasts.Add("Settings saved.");
+        }
     }
 }
