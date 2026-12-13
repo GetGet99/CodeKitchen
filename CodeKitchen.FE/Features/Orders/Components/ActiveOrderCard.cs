@@ -79,7 +79,7 @@ public sealed partial class ActiveOrderCard : IQuickMarkupComponent<UIElement>
     private KitchenTheme theme = KitchenTheme.Global;
 
     public event Func<long, Task>? OpenRequested;
-    public event Func<long, WorkspaceTarget, Task>? WorkspaceRequested;
+    public event Func<BenchRef, WorkspaceTarget, Task>? WorkspaceRequested;
     public event Func<OrderCard, Task>? ServeRequested;
     public event Func<OrderCard, Task>? AbandonRequested;
 
@@ -90,7 +90,9 @@ public sealed partial class ActiveOrderCard : IQuickMarkupComponent<UIElement>
         OpenRequested is { } request ? request(Card.Number) : Task.CompletedTask;
 
     private Task RequestWorkspaceAsync(WorkspaceTarget target) =>
-        WorkspaceRequested is { } request ? request(Card.Number, target) : Task.CompletedTask;
+        Card.Bench is { } bench && WorkspaceRequested is { } request
+            ? request(bench, target)
+            : Task.CompletedTask;
 
     private Task RequestEditorAsync() => RequestWorkspaceAsync(WorkspaceTarget.Editor);
 

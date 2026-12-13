@@ -177,9 +177,9 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
         }
     }
 
-    private async Task OpenWorkspaceAsync(long number, WorkspaceTarget target)
+    private async Task OpenWorkspaceAsync(BenchRef bench, WorkspaceTarget target)
     {
-        await board.OpenBenchAsync(number, target);
+        await board.OpenBenchAsync(bench, target);
     }
 
     private async Task ServeConfirmed(OrderCard card)

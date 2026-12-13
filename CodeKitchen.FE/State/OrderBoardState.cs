@@ -187,10 +187,10 @@ public partial class OrderBoardState
         }
     }
 
-    public async Task<bool> OpenBenchAsync(long benchNumber, WorkspaceTarget target)
+    public async Task<bool> OpenBenchAsync(BenchRef bench, WorkspaceTarget target)
     {
         ActionError = null;
-        var result = await _workspace.OpenBenchAsync(benchNumber, target);
+        var result = await _workspace.OpenBenchAsync(bench, target);
         if (result.IsSuccess)
         {
             return true;

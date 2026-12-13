@@ -824,7 +824,7 @@ public interface IGitRefsApi
 
 public interface IWorkspaceApi
 {
-    Task<Result> OpenBenchAsync(long benchNumber, WorkspaceTarget target);
+    Task<Result> OpenBenchAsync(BenchRef bench, WorkspaceTarget target);
     Task<Result> OpenKitchenAsync(WorkspaceTarget target);
 }
 

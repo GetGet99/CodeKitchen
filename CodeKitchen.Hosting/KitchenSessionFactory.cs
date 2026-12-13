@@ -12,6 +12,7 @@ using CodeKitchen.Contracts.Api;
 using CodeKitchen.Contracts.Common;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Operations;
+using CodeKitchen.Contracts.Orders;
 using CodeKitchen.Git;
 using CodeKitchen.Platform;
 using CodeKitchen.Storage.Sqlite;
@@ -63,11 +64,8 @@ public sealed class KitchenSessionFactory
 
     private sealed class WorkspaceApi(IWorkspaceLauncher launcher, KitchenContext context) : IWorkspaceApi
     {
-        public Task<Result> OpenBenchAsync(long benchNumber, WorkspaceTarget target)
-        {
-            var path = Path.Combine(context.DefaultBenchRoot, $"bench-{benchNumber:D3}");
-            return launcher.OpenAsync(path, target, CancellationToken.None);
-        }
+        public Task<Result> OpenBenchAsync(BenchRef bench, WorkspaceTarget target) =>
+            launcher.OpenAsync(bench.Path, target, CancellationToken.None);
 
         public Task<Result> OpenKitchenAsync(WorkspaceTarget target) =>
             launcher.OpenAsync(context.RepositoryRoot, target, CancellationToken.None);

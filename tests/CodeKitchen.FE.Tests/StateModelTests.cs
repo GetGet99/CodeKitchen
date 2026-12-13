@@ -138,13 +138,13 @@ public sealed class FakeLogbookApi : ILogbookApi
 
 public sealed class FakeWorkspaceApi : IWorkspaceApi
 {
-    public List<(long BenchNumber, WorkspaceTarget Target)> OpenedBenches { get; } = [];
+    public List<(BenchRef Bench, WorkspaceTarget Target)> OpenedBenches { get; } = [];
 
     public Result OpenResult { get; set; } = Result.Ok();
 
-    public Task<Result> OpenBenchAsync(long benchNumber, WorkspaceTarget target)
+    public Task<Result> OpenBenchAsync(BenchRef bench, WorkspaceTarget target)
     {
-        OpenedBenches.Add((benchNumber, target));
+        OpenedBenches.Add((bench, target));
         return Task.FromResult(OpenResult);
     }
 
@@ -273,13 +273,14 @@ public class OrderBoardStateTests
     }
 
     [Fact]
-    public async Task OpenBenchAsync_UsesRequestedTarget()
+    public async Task OpenBenchAsync_PassesBenchAndTarget()
     {
         var bed = new TestBed();
+        var bench = new BenchRef(2, "/custom/benches/bench-002", BenchState.Occupied, BenchHealth.Ok);
 
-        await bed.BoardState.OpenBenchAsync(1, WorkspaceTarget.Terminal);
+        await bed.BoardState.OpenBenchAsync(bench, WorkspaceTarget.Terminal);
 
-        Assert.Equal((1, WorkspaceTarget.Terminal), Assert.Single(bed.Workspace.OpenedBenches));
+        Assert.Equal((bench, WorkspaceTarget.Terminal), Assert.Single(bed.Workspace.OpenedBenches));
     }
 
     [Fact]
@@ -287,8 +288,9 @@ public class OrderBoardStateTests
     {
         var bed = new TestBed();
         bed.Workspace.OpenResult = Result.Fail(KitchenErrorCode.Unexpected, "Could not launch terminal.");
+        var bench = new BenchRef(2, "/custom/benches/bench-002", BenchState.Occupied, BenchHealth.Ok);
 
-        await bed.BoardState.OpenBenchAsync(1, WorkspaceTarget.Terminal);
+        await bed.BoardState.OpenBenchAsync(bench, WorkspaceTarget.Terminal);
 
         Assert.Equal("Could not launch terminal.", bed.BoardState.ActionError);
     }
