@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CodeKitchen.Application\CodeKitchen.Application.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Contracts\CodeKitchen.Contracts.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Storage.Sqlite\CodeKitchen.Storage.Sqlite.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Git\CodeKitchen.Git.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Platform\CodeKitchen.Platform.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+</Project>

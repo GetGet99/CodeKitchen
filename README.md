@@ -12,6 +12,7 @@ Project documents:
 Requires the .NET 11 SDK and `git`. Build and run:
 
 ```bash
-dotnet build CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
-dotnet run --project CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
+dotnet build CodeKitchen.slnx
+dotnet run --project CodeKitchen.FE/CodeKitchen.FE.csproj -f net11.0-desktop
+dotnet test CodeKitchen.slnx
 ```
