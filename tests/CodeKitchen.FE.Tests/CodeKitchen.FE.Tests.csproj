@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="QuickMarkup.Uno" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\CodeKitchen.Application\CodeKitchen.Application.csproj" />
+    <ProjectReference Include="..\..\CodeKitchen.Contracts\CodeKitchen.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\CodeKitchen.FE\State\*.cs" Link="State/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

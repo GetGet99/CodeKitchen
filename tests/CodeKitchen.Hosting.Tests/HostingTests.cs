@@ -16,14 +16,12 @@ namespace CodeKitchen.Hosting.Tests;
 public class HostingCollection;
 
 [Collection("Hosting")]
-public class HostingTestBase : IDisposable
+public class HostingTestBase : IAsyncLifetime
 {
     protected HostingTestBase()
     {
         Home = Path.Combine(Path.GetTempPath(), "ck-home", Guid.NewGuid().ToString("N"));
         Root = Path.Combine(Path.GetTempPath(), "ck-repo", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Home);
-        Directory.CreateDirectory(Root);
 
         Environment.SetEnvironmentVariable("CODEKITCHEN_HOME", Home);
 
@@ -36,13 +34,23 @@ public class HostingTestBase : IDisposable
         var processRunner = new ProcessRunner();
         Git = new GitProcess(processRunner);
         Shell = new ShellRunner(processRunner);
+    }
 
-        Git.RunAsync(["init", "-b", "main"], Root).GetAwaiter().GetResult();
-        Git.RunAsync(["config", "user.email", "test@codekitchen.local"], Root).GetAwaiter().GetResult();
-        Git.RunAsync(["config", "user.name", "CodeKitchen Test"], Root).GetAwaiter().GetResult();
-        File.WriteAllText(Path.Combine(Root, "README.md"), "hello\n");
-        Git.RunAsync(["add", "."], Root).GetAwaiter().GetResult();
-        Git.RunAsync(["commit", "-m", "initial"], Root).GetAwaiter().GetResult();
+    public async Task InitializeAsync()
+    {
+        Directory.CreateDirectory(Root);
+        await RunGitAsync(["init", "-b", "main"]);
+        await RunGitAsync(["config", "user.email", "test@codekitchen.local"]);
+        await RunGitAsync(["config", "user.name", "CodeKitchen Test"]);
+        await File.WriteAllTextAsync(Path.Combine(Root, "README.md"), "hello\n");
+        await RunGitAsync(["add", "."]);
+        await RunGitAsync(["commit", "-m", "initial"]);
+    }
+
+    private async Task RunGitAsync(string[] args)
+    {
+        var result = await Git.RunAsync(args, Root);
+        Assert.True(result.Success, $"git {string.Join(' ', args)} failed: {result.StandardError}");
     }
 
     protected string Home { get; }
@@ -84,10 +92,10 @@ public class HostingTestBase : IDisposable
         return started.Value!;
     }
 
-    public void Dispose()
+    public async Task DisposeAsync()
     {
         Environment.SetEnvironmentVariable("CODEKITCHEN_HOME", null);
-        Provider.DisposeAsync().GetAwaiter().GetResult();
+        await Provider.DisposeAsync();
         try
         {
             Directory.Delete(Home, recursive: true);
@@ -109,6 +117,16 @@ public class HostingTestBase : IDisposable
 [Collection("Hosting")]
 public class KitchenOpenTests : HostingTestBase
 {
+    [Fact]
+    public async Task GetRecent_InitializesGlobalDatabaseOnFirstRun()
+    {
+        var recent = await Runtime.GetRecentAsync(CancellationToken.None);
+
+        Assert.True(recent.IsSuccess);
+        Assert.Empty(recent.Value!);
+        Assert.True(File.Exists(PathLayout.GlobalDatabasePath));
+    }
+
     [Fact]
     public async Task OpenKitchen_MigratesGlobalDatabaseAndAddsKitchen()
     {
@@ -246,7 +264,7 @@ public class SetupTests : HostingTestBase
     [Fact]
     public async Task SaveSetup_LocalBranchWithSlashIsAccepted()
     {
-        Git.RunAsync(["checkout", "-b", "feature/one"], Root).GetAwaiter().GetResult();
+        await Git.RunAsync(["checkout", "-b", "feature/one"], Root);
         var opened = await OpenAsync(Runtime, Root);
         var session = opened.Session!;
         var result = await session.Setup.SaveSetupAsync(
@@ -276,7 +294,7 @@ public class OrderFlowTests : HostingTestBase
         Assert.Equal(1, benchInfo.Capacity.OwnedBenches);
         Assert.Equal(0, benchInfo.Capacity.AvailableBenches);
 
-        var branchExists = Git.RunAsync(["show-ref", "--verify", "--quiet", "refs/heads/codekitchen/001-implement-authentication"], Root).GetAwaiter().GetResult();
+        var branchExists = await Git.RunAsync(["show-ref", "--verify", "--quiet", "refs/heads/codekitchen/001-implement-authentication"], Root);
         Assert.True(branchExists.Success);
 
         var finished = await session.Orders.FinishAsync(new FinishOrderRequest(detail.Number, FinishDisposition.Served));
@@ -288,7 +306,7 @@ public class OrderFlowTests : HostingTestBase
         Assert.Equal(1, benchInfo.Capacity.OwnedBenches);
         Assert.Equal(1, benchInfo.Capacity.AvailableBenches);
 
-        var detached = Git.RunAsync(["symbolic-ref", "--short", "-q", "HEAD"], detail.Bench!.Path).GetAwaiter().GetResult();
+        var detached = await Git.RunAsync(["symbolic-ref", "--short", "-q", "HEAD"], detail.Bench!.Path);
         Assert.False(detached.Success);
 
         var logbook = (await session.Logbook.GetAsync(CancellationToken.None)).Value!;

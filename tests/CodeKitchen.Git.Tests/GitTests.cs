@@ -37,27 +37,27 @@ public class GitTestBase : IDisposable
 
     protected IShellRunner s { get; }
 
-    protected void RunGit(params string[] args)
+    protected async Task RunGitAsync(params string[] args)
     {
-        var result = Git.RunAsync(args, RepositoryPath).GetAwaiter().GetResult();
+        var result = await Git.RunAsync(args, RepositoryPath);
         Assert.True(result.Success, $"git {string.Join(' ', args)} failed: {result.StandardError}");
     }
 
     protected async Task InitializeRepositoryAsync(string defaultBranch = "main")
     {
-        RunGit("init", "-b", defaultBranch);
-        RunGit("config", "user.email", "test@codekitchen.local");
-        RunGit("config", "user.name", "CodeKitchen Test");
+        await RunGitAsync("init", "-b", defaultBranch);
+        await RunGitAsync("config", "user.email", "test@codekitchen.local");
+        await RunGitAsync("config", "user.name", "CodeKitchen Test");
         await File.WriteAllTextAsync(Path.Combine(RepositoryPath, "README.md"), "hello\n");
-        RunGit("add", ".");
-        RunGit("commit", "-m", "initial");
+        await RunGitAsync("add", ".");
+        await RunGitAsync("commit", "-m", "initial");
     }
 
-    protected void CommitFile(string name, string content, string message)
+    protected async Task CommitFileAsync(string name, string content, string message)
     {
-        File.WriteAllText(Path.Combine(RepositoryPath, name), content);
-        RunGit("add", name);
-        RunGit("commit", "-m", message);
+        await File.WriteAllTextAsync(Path.Combine(RepositoryPath, name), content);
+        await RunGitAsync("add", name);
+        await RunGitAsync("commit", "-m", message);
     }
 
     public void Dispose()
@@ -142,7 +142,7 @@ public class GitProbeTests : GitTestBase
         var dirty = await Probe.GetWorktreeStatusAsync(RepositoryPath, CancellationToken.None);
         Assert.False(dirty.IsClean);
 
-        CommitFile("untracked.txt", "x", "add untracked");
+        await CommitFileAsync("untracked.txt", "x", "add untracked");
         await File.AppendAllTextAsync(Path.Combine(RepositoryPath, "README.md"), "again\n");
         var dirtyTracked = await Probe.GetWorktreeStatusAsync(RepositoryPath, CancellationToken.None);
         Assert.False(dirtyTracked.IsClean);
@@ -153,8 +153,8 @@ public class GitProbeTests : GitTestBase
     {
         await InitializeRepositoryAsync();
         await File.WriteAllTextAsync(Path.Combine(RepositoryPath, ".gitignore"), "cache/\n");
-        RunGit("add", ".gitignore");
-        RunGit("commit", "-m", "gitignore");
+        await RunGitAsync("add", ".gitignore");
+        await RunGitAsync("commit", "-m", "gitignore");
         Directory.CreateDirectory(Path.Combine(RepositoryPath, "cache"));
         await File.WriteAllTextAsync(Path.Combine(RepositoryPath, "cache", "npm"), "x");
 
@@ -166,14 +166,14 @@ public class GitProbeTests : GitTestBase
     public async Task GetWorktreeStatus_DetectsRebaseInProgress()
     {
         await InitializeRepositoryAsync();
-        CommitFile("a.txt", "1", "a");
+        await CommitFileAsync("a.txt", "1", "a");
         var benchPath = Path.Combine(Root, "bench-rebase");
         var add = await Worktrees.AddNewAsync(benchPath, "codekitchen/002-task", "main");
         Assert.True(add.Success, add.StandardError);
 
-        File.WriteAllText(Path.Combine(benchPath, "a.txt"), "2");
-        Git.RunInDirectoryAsync(benchPath, ["add", "a.txt"]).GetAwaiter().GetResult();
-        Git.RunInDirectoryAsync(benchPath, ["commit", "-m", "change"]).GetAwaiter().GetResult();
+        await File.WriteAllTextAsync(Path.Combine(benchPath, "a.txt"), "2");
+        await Git.RunInDirectoryAsync(benchPath, ["add", "a.txt"]);
+        await Git.RunInDirectoryAsync(benchPath, ["commit", "-m", "change"]);
 
         // Simulate an in-progress rebase in the worktree's real git dir.
         var gitDirPointer = Path.Combine(benchPath, ".git");
@@ -218,7 +218,7 @@ public class GitMutationTests : GitTestBase
         Assert.True(add.Success, add.StandardError);
         Assert.True(Directory.Exists(benchPath));
 
-        CommitFile("work.md", "done", "work");
+        await CommitFileAsync("work.md", "done", "work");
 
         var before = await Git.RunInDirectoryAsync(benchPath, ["branch", "-vv"]);
         Assert.Contains("codekitchen/001-task", before.StandardOutput);
@@ -231,7 +231,7 @@ public class GitMutationTests : GitTestBase
         await InitializeRepositoryAsync();
         var benchPath = Path.Combine(Root, "bench-001");
         Assert.True((await Worktrees.AddNewAsync(benchPath, "codekitchen/001-task", "main")).Success);
-        RunGit("branch", "feature-b", "main");
+        await RunGitAsync("branch", "feature-b", "main");
 
         var checkout = await Branches.CheckoutAsync(benchPath, "feature-b");
         Assert.True(checkout.Success, checkout.StandardError);

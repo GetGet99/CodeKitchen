@@ -73,6 +73,7 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
     public async Task<Result<IReadOnlyList<RecentKitchen>>> GetRecentAsync(CancellationToken ct)
     {
         var registry = _appServices.GetRequiredService<IKitchenRegistry>();
+        await registry.InitializeAsync(ct);
         var recent = await registry.GetRecentAsync(20, ct);
         return Result<IReadOnlyList<RecentKitchen>>.Ok(recent);
     }
