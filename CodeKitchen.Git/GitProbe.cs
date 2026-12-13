@@ -148,7 +148,7 @@ public sealed class GitProbe(GitProcess git, IFileSystem fileSystem) : IGitProbe
 
     public async Task<IReadOnlyList<RemoteRef>> ListRemoteTrackingBranchesAsync(CancellationToken ct)
     {
-        var result = await git.RunAsync(["for-each-ref", "--format=%(refname:short)", "refs/remotes"], ct: ct);
+        var result = await git.RunAsync(["for-each-ref", "--format=%(refname:strip=2)", "refs/remotes"], ct: ct);
         if (!result.Success)
         {
             return [];
@@ -157,7 +157,7 @@ public sealed class GitProbe(GitProcess git, IFileSystem fileSystem) : IGitProbe
         return result.StandardOutput
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim())
-            .Where(line => !line.EndsWith("/HEAD", StringComparison.Ordinal))
+            .Where(line => line.IndexOf('/') > 0 && !line.EndsWith("/HEAD", StringComparison.Ordinal))
             .Select(line =>
             {
                 var separator = line.IndexOf('/');

@@ -129,6 +129,18 @@ public class GitProbeTests : GitTestBase
     }
 
     [Fact]
+    public async Task ListRemoteTrackingBranches_IgnoresRemoteHead()
+    {
+        await InitializeRepositoryAsync();
+        await RunGitAsync("update-ref", "refs/remotes/origin/main", "HEAD");
+        await RunGitAsync("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+        var branches = await Probe.ListRemoteTrackingBranchesAsync(CancellationToken.None);
+
+        Assert.Equal([new Contracts.Git.RemoteRef("origin", "main")], branches);
+    }
+
+    [Fact]
     public async Task GetWorktreeStatus_ReportsCleanAndDirtyStates()
     {
         await InitializeRepositoryAsync();
