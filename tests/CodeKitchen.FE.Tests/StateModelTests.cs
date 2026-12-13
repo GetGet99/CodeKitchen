@@ -664,7 +664,10 @@ public class BenchAndLogbookStateTests
         {
             RemoveUnusedResult = Result<BenchRemovalReport>.Ok(new BenchRemovalReport(expected))
         };
-        var state = new BenchesState(api, new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        var state = new BenchesState(
+            api,
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
         await state.RemoveUnusedAsync();
 
@@ -680,7 +683,10 @@ public class BenchAndLogbookStateTests
             GetHandler = _ => Task.FromResult(
                 Result<BenchList>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
         };
-        var state = new BenchesState(api, new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        var state = new BenchesState(
+            api,
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
         await state.LoadAsync(CancellationToken.None);
         Assert.False(state.IsLoading);
@@ -698,6 +704,21 @@ public class BenchAndLogbookStateTests
         await state.LoadAsync(CancellationToken.None);
         Assert.False(state.IsLoading);
         Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task OpenBenchAsync_PassesBenchReferenceAndTarget()
+    {
+        var workspace = new FakeWorkspaceApi();
+        var state = new BenchesState(
+            new FakeBenchApi(),
+            workspace,
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        var bench = new BenchRef(2, "/custom/benches/bench-002", BenchState.Available, BenchHealth.Ok);
+
+        await state.OpenBenchAsync(bench, WorkspaceTarget.Editor);
+
+        Assert.Equal((bench, WorkspaceTarget.Editor), Assert.Single(workspace.OpenedBenches));
     }
 
     [Fact]

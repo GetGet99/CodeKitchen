@@ -2,8 +2,6 @@ using CodeKitchen.Contracts.Benches;
 
 namespace CodeKitchen.Contracts.Orders;
 
-public sealed record BenchRef(long Number, string Path, BenchState State, BenchHealth Health);
-
 public sealed record OrderCard(
     long Number,
     string Title,

@@ -1,4 +1,5 @@
 using CodeKitchen.Contracts.Common;
+using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Git;
 using CodeKitchen.Contracts.Orders;
 

@@ -35,6 +35,7 @@ namespace CodeKitchen.FE.Pages.Benches;
                         <BenchRow Bench=`bench`
                                   OpenOrderRequested+=`OpenOrderAsync`
                                   RecheckRequested+=`RecheckAsync`
+                                  WorkspaceRequested+=`OpenWorkspaceAsync`
                                   RemoveRequested+=`RequestRemovalAsync`
                                   ReleaseOwnershipRequested+=`RequestReleaseAsync` />
                     }
@@ -105,6 +106,9 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
     {
         await state.RecheckAsync(number);
     }
+
+    private Task OpenWorkspaceAsync(BenchRef bench, WorkspaceTarget target) =>
+        state.OpenBenchAsync(bench, target);
 
     private async Task RequestRemovalAsync(long number)
     {

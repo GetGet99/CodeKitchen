@@ -68,7 +68,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         _operationFeed = feed;
 
         var board = new OrderBoardState(session.Board, session.Orders, session.Refs, session.Workspace, feed);
-        var benches = new BenchesState(session.Benches, feed);
+        var benches = new BenchesState(session.Benches, session.Workspace, feed);
         var logbook = new LogbookState(session.Logbook);
         var orderDetails = new OrderDetailsState(session.Orders, feed);
 

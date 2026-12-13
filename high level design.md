@@ -873,8 +873,6 @@ public sealed record KitchenProfile(
     int BenchMaxLimit,
     string? BenchRoot);
 
-public sealed record BenchRef(long Number, string Path, BenchState State, BenchHealth Health);
-
 public sealed record OrderCard(
     long Number,
     string Title,
@@ -917,6 +915,8 @@ public sealed record BenchInfo(
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastPreparedAt,
     string? Diagnostic);
+
+public sealed record BenchRef(long Number, string Path, BenchState State, BenchHealth Health);
 
 public sealed record BenchList(
     IReadOnlyList<BenchInfo> Benches,

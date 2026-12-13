@@ -16,6 +16,8 @@ public enum BenchHealth
     Broken
 }
 
+public sealed record BenchRef(long Number, string Path, BenchState State, BenchHealth Health);
+
 public sealed record BenchInfo(
     long Number,
     BenchState State,

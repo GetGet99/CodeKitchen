@@ -13,12 +13,14 @@ namespace CodeKitchen.FE.State;
 public partial class BenchesState
 {
     private readonly IBenchApi _benches;
+    private readonly IWorkspaceApi _workspace;
     private readonly OperationFeedState _feed;
 
 
-    public BenchesState(IBenchApi benches, OperationFeedState feed)
+    public BenchesState(IBenchApi benches, IWorkspaceApi workspace, OperationFeedState feed)
     {
         _benches = benches;
+        _workspace = workspace;
         _feed = feed;
     }
 
@@ -69,6 +71,16 @@ public partial class BenchesState
         }
 
         await LoadAsync(CancellationToken.None);
+    }
+
+    public async Task OpenBenchAsync(BenchRef bench, WorkspaceTarget target)
+    {
+        ActionError = null;
+        var result = await _workspace.OpenBenchAsync(bench, target);
+        if (!result.IsSuccess)
+        {
+            ActionError = KitchenErrorFormatter.Format(result.Error!);
+        }
     }
 
     public async Task<bool> RemoveAsync(long benchNumber)

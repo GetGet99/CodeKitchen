@@ -22,24 +22,39 @@ namespace CodeKitchen.FE.Features.Benches.Components;
                 <StackPanel Grid.Column=1 Spacing=`KitchenMetrics.CompactGap`
                             VerticalAlignment=Center>
                     <BenchHealthLabel Health=`Bench.Health` />
-                    <Button Visibility=`Vis(Bench.OrderNumber is not null)`
-                            Content=`$"Order #{Bench.OrderNumber.GetValueOrDefault():D3}"`
-                            HorizontalAlignment=Left
-                            AutomationProperties.AutomationId=`$"BenchOrderLink_{Bench.Number}"`
-                            @Click+=`await RequestOpenOrderAsync()` />
                     <TextBlock Visibility=`Vis(Bench.Diagnostic is not null)`
                                Text=`Bench.Diagnostic` TextWrapping=Wrap />
                 </StackPanel>
                 <StackPanel Grid.Column=2 Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
                             HorizontalAlignment=Right VerticalAlignment=Center>
-                    <Button Content="Recheck" AutomationProperties.AutomationId=`$"BenchRecheck_{Bench.Number}"`
-                            @Click+=`await RequestRecheckAsync()` />
-                    if (`Bench.State == BenchState.Available`) {
-                        <Button Padding=`KitchenMetrics.IconActionPadding`
-                                ToolTipService.ToolTip="More bench actions"
-                                AutomationProperties.Name="More bench actions"
-                                AutomationProperties.AutomationId=`$"BenchMore_{Bench.Number}"`
-                                Flyout=benchActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                    <Button Visibility=`Vis(Bench.OrderNumber is not null)`
+                            Content=`$"Order #{Bench.OrderNumber.GetValueOrDefault():D3}"`
+                            AutomationProperties.AutomationId=`$"BenchOrderLink_{Bench.Number}"`
+                            @Click+=`await RequestOpenOrderAsync()` />
+                    <Button Padding=`KitchenMetrics.IconActionPadding`
+                            ToolTipService.ToolTip="More bench actions"
+                            AutomationProperties.Name="More bench actions"
+                            AutomationProperties.AutomationId=`$"BenchMore_{Bench.Number}"`
+                            Flyout=benchActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                        <MenuFlyoutItem Text="Recheck"
+                                        Icon=<SymbolIcon Symbol=Sync />
+                                        AutomationProperties.AutomationId=`$"BenchRecheck_{Bench.Number}"`
+                                        @Click+=`await RequestRecheckAsync()` />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="Open in editor"
+                                        Icon=<SymbolIcon Symbol=Edit />
+                                        AutomationProperties.AutomationId=`$"BenchEditor_{Bench.Number}"`
+                                        @Click+=`await RequestEditorAsync()` />
+                        <MenuFlyoutItem Text="Open in file manager"
+                                        Icon=<SymbolIcon Symbol=OpenLocal />
+                                        AutomationProperties.AutomationId=`$"BenchFileManager_{Bench.Number}"`
+                                        @Click+=`await RequestFileManagerAsync()` />
+                        <MenuFlyoutItem Text="Open in terminal"
+                                        Icon=<SymbolIcon Symbol=`Symbol.Terminal` />
+                                        AutomationProperties.AutomationId=`$"BenchTerminal_{Bench.Number}"`
+                                        @Click+=`await RequestTerminalAsync()` />
+                        if (`Bench.State == BenchState.Available`) {
+                            <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Delete"
                                             Icon=<SymbolIcon Symbol=Delete />
                                             AutomationProperties.AutomationId=`$"BenchDelete_{Bench.Number}"`
@@ -48,10 +63,10 @@ namespace CodeKitchen.FE.Features.Benches.Components;
                                             Icon=<SymbolIcon Symbol=UnPin />
                                             AutomationProperties.AutomationId=`$"BenchRelease_{Bench.Number}"`
                                             @Click+=`await RequestReleaseAsync()` />
-                        </MenuFlyout>>
-                            <SymbolIcon Symbol=More />
-                        </Button>
-                    }
+                        }
+                    </MenuFlyout>>
+                        <SymbolIcon Symbol=More />
+                    </Button>
                 </StackPanel>
             </Grid>
             <Border Height=1 Background=`theme.Divider.Value` />
@@ -64,6 +79,7 @@ public sealed partial class BenchRow : IQuickMarkupComponent<UIElement>
 
     public event Func<long, Task>? OpenOrderRequested;
     public event Func<long, Task>? RecheckRequested;
+    public event Func<BenchRef, WorkspaceTarget, Task>? WorkspaceRequested;
     public event Func<long, Task>? RemoveRequested;
     public event Func<long, Task>? ReleaseOwnershipRequested;
 
@@ -92,6 +108,17 @@ public sealed partial class BenchRow : IQuickMarkupComponent<UIElement>
 
     private Task RequestRecheckAsync() =>
         RecheckRequested is { } request ? request(Bench.Number) : Task.CompletedTask;
+
+    private Task RequestWorkspaceAsync(WorkspaceTarget target) =>
+        WorkspaceRequested is { } request
+            ? request(new BenchRef(Bench.Number, Bench.Path, Bench.State, Bench.Health), target)
+            : Task.CompletedTask;
+
+    private Task RequestEditorAsync() => RequestWorkspaceAsync(WorkspaceTarget.Editor);
+
+    private Task RequestFileManagerAsync() => RequestWorkspaceAsync(WorkspaceTarget.FileManager);
+
+    private Task RequestTerminalAsync() => RequestWorkspaceAsync(WorkspaceTarget.Terminal);
 
     private Task RequestRemoveAsync() =>
         RemoveRequested is { } request ? request(Bench.Number) : Task.CompletedTask;
