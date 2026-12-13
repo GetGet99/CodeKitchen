@@ -65,7 +65,8 @@ namespace CodeKitchen.FE.Pages.Board;
                                                 </Button>
                                             }
                                         </StackPanel>
-                                        <SplitButton Grid.Column=1 Padding=`new Thickness(6,4,6,4)` AutomationProperties.Name="Mark as served"
+                                        <SplitButton Grid.Column=1 Padding=`new Thickness(6,4,6,4)` ToolTipService.ToolTip="Mark as served"
+                                                     AutomationProperties.Name="Mark as served"
                                                      AutomationProperties.AutomationId=`$"CardServe_{card.Number}"`
                                                      IsEnabled=`card.Bench?.Health == BenchHealth.Ok`
                                                      @Click+=`await ServeConfirmed(card)`
