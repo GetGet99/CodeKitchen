@@ -5,7 +5,7 @@ namespace CodeKitchen.FE.Pages.Benches;
 
 [QuickMarkup("""
     <root>
-        <StackPanel Spacing=12 MaxWidth=860 @Loaded+=`await LoadOnceAsync()`>
+        <StackPanel Spacing=12 @Loaded+=`await LoadOnceAsync()`>
             <TextBlock Text="Kitchen Benches" FontSize=28 FontWeight=`FontWeights.SemiBold` />
             <TextBlock Visibility=`Vis(ErrorMessage is not null)` Text=`ErrorMessage` Foreground=`errorBrush` />
             <ProgressRing Visibility=`Vis(IsLoading && Benches.Count == 0)` IsActive=true />
@@ -15,7 +15,7 @@ namespace CodeKitchen.FE.Pages.Benches;
 
             <StackPanel Spacing=6>
                 foreach (var bench in `Benches`) {
-                    <Border CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=12>
+                    <Border CornerRadius=8 Background=`cardBackground` BorderBrush=`cardStroke` BorderThickness=1 Padding=12>
                         <Grid>
                             <StackPanel Spacing=4>
                                 <StackPanel Orientation=Horizontal Spacing=8>
@@ -59,7 +59,8 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
 
     private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
     private Brush successBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBrush"];
-    private Brush divider => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+    private Brush cardBackground => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
+    private Brush cardStroke => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["CardStrokeColorDefaultBrush"];
 
     private bool IsLoading => state.IsLoading;
     private string? ErrorMessage => state.ErrorMessage;

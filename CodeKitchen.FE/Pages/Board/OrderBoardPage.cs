@@ -14,13 +14,14 @@ namespace CodeKitchen.FE.Pages.Board;
                 if (`Active.Count > 0`) {
                     <StackPanel Spacing=8 Margin=`new Thickness(0,16,0,0)`>
                         <TextBlock Text="Active" FontWeight=`FontWeights.SemiBold` />
-                        foreach (var card in `Active`) {
-                            <Border Width=400 Height=220 HorizontalAlignment=Left CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,0,12)`>
-                                <Grid RowDefinitions=<>
-                                    <RowDefinition Height=Auto />
-                                    <RowDefinition />
-                                    <RowDefinition Height=Auto />
-                                </>>
+                        <WrapPanel>
+                            foreach (var card in `Active`) {
+                                <Border Width=400 Height=220 HorizontalAlignment=Left CornerRadius=8 Background=`cardBackground` BorderBrush=`cardStroke` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,12,12)`>
+                                    <Grid RowDefinitions=<>
+                                        <RowDefinition Height=Auto />
+                                        <RowDefinition />
+                                        <RowDefinition Height=Auto />
+                                    </>>
                                     <StackPanel Grid.Row=0 Orientation=Horizontal Spacing=8>
                                         <TextBlock Text=`$"#{card.Number:D3}"` FontWeight=`FontWeights.SemiBold` />
                                         <OrderStatusIcon(`card.Status`) />
@@ -79,21 +80,23 @@ namespace CodeKitchen.FE.Pages.Board;
                                             <FontIcon Glyph=`((char)Symbol.CheckMark).ToString()` FontSize=11 />
                                         </SplitButton>
                                     </Grid>
-                                </Grid>
-                            </Border>
-                        }
+                                    </Grid>
+                                </Border>
+                            }
+                        </WrapPanel>
                     </StackPanel>
                 }
                 if (`Planned.Count > 0`) {
                     <StackPanel Spacing=8 Margin=`new Thickness(0,16,0,0)`>
                         <TextBlock Text="Planned" FontWeight=`FontWeights.SemiBold` />
-                        foreach (var card in `Planned`) {
-                            <Border Width=400 Height=220 HorizontalAlignment=Left CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,0,12)`>
-                                <Grid RowDefinitions=<>
-                                    <RowDefinition Height=Auto />
-                                    <RowDefinition />
-                                    <RowDefinition Height=Auto />
-                                </>>
+                        <WrapPanel>
+                            foreach (var card in `Planned`) {
+                                <Border Width=400 Height=220 HorizontalAlignment=Left CornerRadius=8 Background=`cardBackground` BorderBrush=`cardStroke` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,12,12)`>
+                                    <Grid RowDefinitions=<>
+                                        <RowDefinition Height=Auto />
+                                        <RowDefinition />
+                                        <RowDefinition Height=Auto />
+                                    </>>
                                     <StackPanel Grid.Row=0 Orientation=Horizontal Spacing=8>
                                         <TextBlock Text=`$"#{card.Number:D3}"` FontWeight=`FontWeights.SemiBold` />
                                         <OrderStatusIcon(`card.Status`) />
@@ -130,9 +133,10 @@ namespace CodeKitchen.FE.Pages.Board;
                                             </StackPanel>
                                         </SplitButton>
                                     </Grid>
-                                </Grid>
-                            </Border>
-                        }
+                                    </Grid>
+                                </Border>
+                            }
+                        </WrapPanel>
                     </StackPanel>
                 }
                 if (`Active.Count == 0 && Planned.Count == 0 && !IsLoading`) {
@@ -154,7 +158,8 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
     private bool _hasLoaded;
 
     private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
-    private Brush divider => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+    private Brush cardBackground => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
+    private Brush cardStroke => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["CardStrokeColorDefaultBrush"];
 
     private bool IsLoading => board.IsLoading;
     private string? ErrorMessage => board.ErrorMessage;

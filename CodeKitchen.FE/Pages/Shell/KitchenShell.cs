@@ -10,8 +10,11 @@ namespace CodeKitchen.FE.Pages;
 
 [QuickMarkup("""
     <root>
-        <StackPanel Orientation=Horizontal>
-            <Border BorderBrush=`divider` BorderThickness=`new Thickness(0,0,1,0)`>
+        <Grid ColumnDefinitions=<>
+            <ColumnDefinition Width=Auto />
+            <ColumnDefinition />
+        </>>
+            <Border Grid.Column=0 BorderBrush=`divider` BorderThickness=`new Thickness(0,0,1,0)`>
                 <StackPanel Spacing=4 Padding=16 MinWidth=200>
                     <TextBlock Margin=`new Thickness(0,0,0,16)` Text=`Shell.KitchenName` FontSize=20 FontWeight=`FontWeights.SemiBold` />
                     <Button Content="Order Board" HorizontalAlignment=Stretch HorizontalContentAlignment=Left
@@ -31,17 +34,23 @@ namespace CodeKitchen.FE.Pages;
                             @Click+=`await RequestCloseKitchen()` />
                 </StackPanel>
             </Border>
-            <StackPanel Spacing=4 MinWidth=640>
-                <ScrollViewer Padding=24>
-                    contentHost = <ContentControl />
+            <Grid Grid.Column=1 MinWidth=640 RowDefinitions=<>
+                <RowDefinition />
+                <RowDefinition Height=Auto />
+                <RowDefinition Height=Auto />
+            </>>
+                <ScrollViewer Grid.Row=0 Padding=24 VerticalScrollMode=Auto
+                              VerticalScrollBarVisibility=Auto HorizontalScrollMode=Disabled
+                              HorizontalScrollBarVisibility=Disabled>
+                    contentHost = <ContentControl HorizontalContentAlignment=Stretch />
                 </ScrollViewer>
-                <Border Visibility=`Vis(feed.IsRunning)` Background=`bannerBrush` CornerRadius=8 Padding=16 Margin=`new Thickness(24,0,24,8)`>
+                <Border Grid.Row=1 Visibility=`Vis(feed.IsRunning)` Background=`bannerBrush` CornerRadius=8 Padding=16 Margin=`new Thickness(24,0,24,8)`>
                     <StackPanel Orientation=Horizontal Spacing=12>
                         <ProgressRing Width=20 Height=20 IsActive=true />
                         <TextBlock Text=`feed.CurrentLabel` VerticalAlignment=Center />
                     </StackPanel>
                 </Border>
-                <Border Visibility=`Vis(feed.ErrorMessage is not null)` Background=`errorBannerBrush` CornerRadius=8 Padding=16 Margin=`new Thickness(24,0,24,8)`>
+                <Border Grid.Row=2 Visibility=`Vis(feed.ErrorMessage is not null)` Background=`errorBannerBrush` CornerRadius=8 Padding=16 Margin=`new Thickness(24,0,24,8)`>
                     <StackPanel Spacing=4>
                         <TextBlock Text=`feed.ErrorMessage` TextWrapping=Wrap />
                         <Button Content=`feed.ShowLog ? "Hide log" : "Show log"` AutomationProperties.AutomationId="OperationLogToggle"
@@ -51,8 +60,8 @@ namespace CodeKitchen.FE.Pages;
                                  AcceptsReturn=true IsReadOnly=true MinHeight=120 />
                     </StackPanel>
                 </Border>
-            </StackPanel>
-        </StackPanel>
+            </Grid>
+        </Grid>
     </root>
     """)]
 public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IDisposable

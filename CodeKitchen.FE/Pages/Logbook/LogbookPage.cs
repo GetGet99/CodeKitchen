@@ -4,7 +4,7 @@ namespace CodeKitchen.FE.Pages.Logbook;
 
 [QuickMarkup("""
     <root>
-        <StackPanel Spacing=12 MaxWidth=860 @Loaded+=`await LoadOnceAsync()`>
+        <StackPanel Spacing=12 @Loaded+=`await LoadOnceAsync()`>
             <TextBlock Text="Logbook" FontSize=28 FontWeight=`FontWeights.SemiBold` />
             <TextBlock Text="Finished orders" Opacity=0.7 />
             <TextBlock Visibility=`Vis(ErrorMessage is not null)` Text=`ErrorMessage` Foreground=`errorBrush` />
@@ -12,7 +12,7 @@ namespace CodeKitchen.FE.Pages.Logbook;
             <EmptyState(`"No finished orders yet"`) Visibility=`Vis(Finished.Count == 0 && !IsLoading)` />
             <StackPanel Spacing=6>
                 foreach (var card in `Finished`) {
-                    <Border CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=12>
+                    <Border CornerRadius=8 Background=`cardBackground` BorderBrush=`cardStroke` BorderThickness=1 Padding=12>
                         <Grid>
                             <StackPanel Orientation=Horizontal Spacing=12>
                                 <TextBlock Text=`$"#{card.Number:D3}"` FontWeight=`FontWeights.SemiBold` VerticalAlignment=Center />
@@ -41,7 +41,8 @@ public sealed partial class LogbookPage : IQuickMarkupComponent<UIElement>
     private bool _hasLoaded;
 
     private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
-    private Brush divider => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+    private Brush cardBackground => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
+    private Brush cardStroke => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["CardStrokeColorDefaultBrush"];
 
     private bool IsLoading => state.IsLoading;
     private string? ErrorMessage => state.ErrorMessage;

@@ -130,6 +130,7 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 ## Frontend rules
 
 - Load `.agents/skills/quickmarkup/SKILL.md` before writing or editing QuickMarkup.
+- QuickMarkup UI edits are rarely applied reliably by Hot Reload; restart the app after changes.
 - QuickMarkup is reactive, not MVVM. Use `[QuickRefs]` for screen state and
   `[QuickMarkupConstructor]` parameters for dependencies.
 - `KitchenUiComposition` is the FE composition root: it creates state models and pages and owns
