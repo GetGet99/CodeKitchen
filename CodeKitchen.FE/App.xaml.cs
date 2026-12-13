@@ -35,7 +35,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
         _startupTask = InitializeUiAsync(mainWindow);
     }
 
-    private async Task InitializeUiAsync(Window window)
+    private async Task InitializeUiAsync(MicaWindow window)
     {
         try
         {
@@ -58,13 +58,13 @@ public partial class App : global::Microsoft.UI.Xaml.Application
                 new WindowDialogService(window),
                 new WindowFolderPickerService(window),
                 _provider.GetRequiredService<ILogger<KitchenUiComposition>>());
-            _currentUi.ContentChanged += content => window.Content = content;
-            window.Content = await _currentUi.CreatePickerAsync(CancellationToken.None);
+            _currentUi.ContentChanged += content => window.Child = content;
+            window.Child = await _currentUi.CreatePickerAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
             _provider?.GetService<ILogger<App>>()?.LogCritical(ex, "The application UI could not be initialized.");
-            window.Content = new TextBlock { Text = "CodeKitchen could not be initialized." };
+            window.Child = new TextBlock { Text = "CodeKitchen could not be initialized." };
         }
     }
 
