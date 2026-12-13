@@ -2,38 +2,12 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "build-wasm",
-      "command": "dotnet",
-      "type": "process",
-      "args": [
-        "build",
-        "${workspaceFolder}/CodeKitchen/CodeKitchen.csproj",
-        "/property:GenerateFullPaths=true",
-        "/property:TargetFramework=net11.0-browserwasm",
-        "/consoleloggerparameters:NoSummary"
-      ],
-      "problemMatcher": "$msCompile"
-    },
-    {
-      "label": "publish-wasm",
-      "command": "dotnet",
-      "type": "process",
-      "args": [
-        "publish",
-        "${workspaceFolder}/CodeKitchen/CodeKitchen.csproj",
-        "/property:GenerateFullPaths=true",
-        "/property:TargetFramework=net11.0-browserwasm",
-        "/consoleloggerparameters:NoSummary"
-      ],
-      "problemMatcher": "$msCompile"
-    },
-    {
       "label": "build-desktop",
       "command": "dotnet",
       "type": "process",
       "args": [
         "build",
-        "${workspaceFolder}/CodeKitchen/CodeKitchen.csproj",
+        "${workspaceFolder}/CodeKitchen.FE/CodeKitchen.FE.csproj",
         "/property:GenerateFullPaths=true",
         "/property:TargetFramework=net11.0-desktop",
         "/consoleloggerparameters:NoSummary"
@@ -46,7 +20,7 @@
       "type": "process",
       "args": [
         "publish",
-        "${workspaceFolder}/CodeKitchen/CodeKitchen.csproj",
+        "${workspaceFolder}/CodeKitchen.FE/CodeKitchen.FE.csproj",
         "/property:GenerateFullPaths=true",
         "/property:TargetFramework=net11.0-desktop",
         "/consoleloggerparameters:NoSummary"

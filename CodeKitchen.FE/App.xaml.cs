@@ -49,14 +49,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
 #if DEBUG
         var factory = LoggerFactory.Create(builder =>
         {
-#if __WASM__
-            builder.AddProvider(new global::Uno.Extensions.Logging.WebAssembly.WebAssemblyConsoleLoggerProvider());
-#elif __IOS__
-            builder.AddProvider(new global::Uno.Extensions.Logging.OSLogLoggerProvider());
             builder.AddConsole();
-#else
-            builder.AddConsole();
-#endif
             builder.SetMinimumLevel(LogLevel.Information);
             builder.AddFilter("Uno", LogLevel.Warning);
             builder.AddFilter("Windows", LogLevel.Warning);
