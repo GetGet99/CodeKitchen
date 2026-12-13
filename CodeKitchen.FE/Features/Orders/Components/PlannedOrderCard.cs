@@ -31,10 +31,18 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                                   IsEnabled=`CanStart`
                                   ToolTipService.ToolTip=`CanStart ? "Start order" : "No bench available. Serve or abandon an order, or remove an unused bench."`
                                   @Click+=`await RequestStartAsync()`
-                                 Flyout=startMenu=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                                  Flyout=startMenu=<MenuFlyout Placement=BottomEdgeAlignedRight>
                         <MenuFlyoutItem Text="Start from different base branch"
+                                        Icon=<SymbolIcon Symbol=Play />
                                         AutomationProperties.AutomationId=`$"CardStartBase_{Card.Number}"`
                                         @Click+=`await RequestStartWithBaseAsync()` />
+                        if (`CanStart`) {
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Abandon"
+                                            Icon=<SymbolIcon Symbol=Delete />
+                                            AutomationProperties.AutomationId=`$"CardAbandonPlanned_{Card.Number}"`
+                                            @Click+=`await RequestAbandonAsync()` />
+                        }
                     </MenuFlyout>>
                         <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.IconTextGap`
                                     VerticalAlignment=Center>
@@ -43,19 +51,21 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                             <TextBlock Text="Start" VerticalAlignment=Center />
                         </StackPanel>
                     </SplitButton>
-                    <Button Padding=`KitchenMetrics.IconActionPadding`
-                            ToolTipService.ToolTip="More order actions"
-                            AutomationProperties.Name="More order actions"
-                            AutomationProperties.AutomationId=`$"CardMore_{Card.Number}"`
-                            Flyout=moreActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
-                        <MenuFlyoutItem Text="Abandon"
-                                        Icon=<SymbolIcon Symbol=Delete />
-                                        AutomationProperties.AutomationId=`$"CardAbandonPlanned_{Card.Number}"`
-                                        @Click+=`await RequestAbandonAsync()` />
-                    </MenuFlyout>>
-                        <SymbolGlyph Symbol=More FontSize=`KitchenMetrics.CompactIconSize`
-                                     VerticalAlignment=Center />
-                    </Button>
+                    if (`!CanStart`) {
+                        <Button Padding=`KitchenMetrics.IconActionPadding`
+                                ToolTipService.ToolTip="More order actions"
+                                AutomationProperties.Name="More order actions"
+                                AutomationProperties.AutomationId=`$"CardMore_{Card.Number}"`
+                                Flyout=moreActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                            <MenuFlyoutItem Text="Abandon"
+                                            Icon=<SymbolIcon Symbol=Delete />
+                                            AutomationProperties.AutomationId=`$"CardAbandonPlanned_{Card.Number}"`
+                                            @Click+=`await RequestAbandonAsync()` />
+                        </MenuFlyout>>
+                            <SymbolGlyph Symbol=More FontSize=`KitchenMetrics.CompactIconSize`
+                                         VerticalAlignment=Center />
+                        </Button>
+                    }
                 </StackPanel>
             </StackPanel>
         </Border>

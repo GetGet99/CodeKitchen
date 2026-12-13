@@ -30,6 +30,28 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                                       AccessibleName="View order details"
                                       AutomationId=`$"CardOpen_{Card.Number}"`
                                       Invoked+=`RequestOpenAsync` />
+                    <Button Visibility=`Vis(Card.Bench is not null)`
+                            Padding=`KitchenMetrics.IconActionPadding`
+                            ToolTipService.ToolTip="Open bench in editor, file manager, or terminal"
+                            AutomationProperties.Name="Open bench actions"
+                            AutomationProperties.AutomationId=`$"CardWorkspace_{Card.Number}"`
+                            Flyout=workspaceActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
+                        <MenuFlyoutItem Text="Open in editor"
+                                        Icon=<SymbolIcon Symbol=Edit />
+                                        AutomationProperties.AutomationId=`$"CardEditor_{Card.Number}"`
+                                        @Click+=`await RequestEditorAsync()` />
+                        <MenuFlyoutItem Text="Open in file manager"
+                                        Icon=<SymbolIcon Symbol=OpenLocal />
+                                        AutomationProperties.AutomationId=`$"CardFileManager_{Card.Number}"`
+                                        @Click+=`await RequestFileManagerAsync()` />
+                        <MenuFlyoutItem Text="Open in terminal"
+                                        Icon=<SymbolIcon Symbol=`Symbol.Terminal` />
+                                        AutomationProperties.AutomationId=`$"CardTerminal_{Card.Number}"`
+                                        @Click+=`await RequestTerminalAsync()` />
+                    </MenuFlyout>>
+                        <SymbolGlyph Symbol=Folder FontSize=`KitchenMetrics.CompactIconSize`
+                                     VerticalAlignment=Center />
+                    </Button>
                     <SplitButton AutomationProperties.Name="Mark as served"
                                  AutomationProperties.AutomationId=`$"CardServe_{Card.Number}"`
                                  IsEnabled=`Card.Bench?.Health == BenchHealth.Ok`
@@ -47,28 +69,6 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                             <TextBlock Text="Serve" VerticalAlignment=Center />
                         </StackPanel>
                     </SplitButton>
-                    <Button Visibility=`Vis(Card.Bench is not null)`
-                            Padding=`KitchenMetrics.IconActionPadding`
-                            ToolTipService.ToolTip="More workspace actions"
-                            AutomationProperties.Name="More workspace actions"
-                            AutomationProperties.AutomationId=`$"CardMore_{Card.Number}"`
-                            Flyout=moreActions=<MenuFlyout Placement=BottomEdgeAlignedRight>
-                        <MenuFlyoutItem Text="Open in editor"
-                                        Icon=<SymbolIcon Symbol=Edit />
-                                        AutomationProperties.AutomationId=`$"CardEditor_{Card.Number}"`
-                                        @Click+=`await RequestEditorAsync()` />
-                        <MenuFlyoutItem Text="Open in file manager"
-                                        Icon=<SymbolIcon Symbol=OpenLocal />
-                                        AutomationProperties.AutomationId=`$"CardFileManager_{Card.Number}"`
-                                        @Click+=`await RequestFileManagerAsync()` />
-                        <MenuFlyoutItem Text="Open in terminal"
-                                        Icon=<SymbolIcon Symbol=`Symbol.Terminal` />
-                                        AutomationProperties.AutomationId=`$"CardTerminal_{Card.Number}"`
-                                        @Click+=`await RequestTerminalAsync()` />
-                    </MenuFlyout>>
-                        <SymbolGlyph Symbol=More FontSize=`KitchenMetrics.CompactIconSize`
-                                     VerticalAlignment=Center />
-                    </Button>
                 </StackPanel>
             </StackPanel>
         </Border>

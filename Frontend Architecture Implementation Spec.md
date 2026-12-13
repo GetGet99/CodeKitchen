@@ -197,7 +197,7 @@ feature-specific adapter such as `OrderStatusLabel` or `BenchHealthLabel`.
 
 - `BenchHealthLabel` maps `BenchHealth` to visible text, symbol, and semantic tone.
 - `BenchRow` presents bench number, state, health, assigned order, and diagnostics. It raises events
-  for navigation, recheck, remove, and release ownership; it does not call the API.
+  for navigation, recheck, workspace launch, remove, and release ownership; it does not call the API.
 - `CapacitySummary` presents owned, available, warning, and maximum counts without deciding whether
   an order can start.
 - Destructive actions remain in native menus or awaited confirmation dialogs, not hidden in a

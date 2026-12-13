@@ -15,7 +15,7 @@ namespace CodeKitchen.FE.Pages.Settings;
             <StackPanel Spacing=`KitchenMetrics.SectionGap`
                         Visibility=`Vis(!IsLoading && ErrorMessage is null)`>
                 <SectionHeading Title="Kitchen" />
-                <StackPanel Spacing=`KitchenMetrics.ControlGap`>
+                <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
                     <NumberBox Header="Bench warning limit" Minimum=1 Width=`KitchenMetrics.FormFieldWidth`
                                AutomationProperties.AutomationId="SettingsWarningLimit"
                                Value<=>`WarningLimitValue` />
