@@ -24,6 +24,8 @@
     <UnoFeatures>
       Skia;
     </UnoFeatures>
+
+    <PublishAot>true</PublishAot>
   </PropertyGroup>
 
 </Project>

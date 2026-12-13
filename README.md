@@ -1,11 +1,17 @@
-# UnoVibe
+# CodeKitchen
 
-A vibecoding frontend application for OpenCode.
+A local-first desktop application for managing orders and benches (CodeKitchen-owned git
+worktrees) in one git repository.
 
-![UnoVibe screenshot](readme-assets/image.png)
+Project documents:
 
-![UnoVibe screenshot](readme-assets/image-windows.png)
+- `CodeKitchen Product Direction.md` — product behavior, terminology, and v0 scope.
+- `high level design.md` — architecture, interfaces, persistence, and safety rules.
+- `AGENTS.md` — guidance for coding agents.
 
-Disclaimer: Not affiliated with OpenCode and not built by OpenCode team. And you need to install opencode to use our app.
+Requires the .NET 11 SDK and `git`. Build and run:
 
-To get started, you can either run `opencode serve` and connect UnoVibe to it, or UnoVibe can also help start the server for you.
+```bash
+dotnet build CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
+dotnet run --project CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
+```

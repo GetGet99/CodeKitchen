@@ -1,0 +1,173 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repository. This is project context, not a task list.
+
+## What this project is
+
+CodeKitchen is a local-first desktop application that manages orders and benches (CodeKitchen-owned
+git worktrees) for one git repository. Only `git` is required at runtime; the app, SQLite, and all
+other dependencies ship with it.
+
+Read these before changing behavior or architecture:
+
+- `CodeKitchen Product Direction.md` — product behavior, terminology, v0 scope.
+- `high level design.md` — layers, interfaces, persistence, flows, safety rules.
+
+Do not implement v1 features (chat, pause, order description, dependencies, recall, diff/push/PR,
+`mr`, scheduled cleanup, violation-recovery UI) unless the user asks for them.
+
+## Documentation principle
+
+Code is the source of truth. Document only:
+
+- Important product decisions and why a behavior exists.
+- Constraints that are not obvious from reading the code.
+- Banned patterns with their rationale.
+- External contracts the code must match.
+
+Do not document what readable code already says: file layouts, class names, default values, or
+step-by-step flows. When something is removed, remove every mention of it. No revision residue.
+
+`AGENTS.md` holds rules. Add `agents-doc/*.md` only for area detail that neither this file nor
+`high level design.md` covers. Keep both under 150 characters per line and run
+`scripts/validate-markdown-lines.sh` after editing either.
+
+## Tech stack
+
+- Uno Platform via `Uno.Sdk` in `global.json`; do not bump individual Uno packages.
+- .NET 11; the app targets `net11.0-desktop`, libraries target `net11.0`.
+- QuickMarkup for product UI; no XAML pages.
+- SQLite through `Microsoft.Data.Sqlite`; central package management.
+- Current app project: `CodeKitchen/CodeKitchen.csproj`. Target layout renames it to
+  `CodeKitchen.FE/CodeKitchen.FE.csproj`; use whichever exists in the checkout.
+- Tests follow the test project layout and coverage in `high level design.md` §14.
+
+Build and run:
+
+```bash
+dotnet build CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
+dotnet run --project CodeKitchen/CodeKitchen.csproj -f net11.0-desktop
+```
+
+After the restructure, replace the path with `CodeKitchen.FE/CodeKitchen.FE.csproj`.
+
+## Architecture rules
+
+Dependency direction must stay one-way:
+
+```text
+CodeKitchen.FE -> CodeKitchen.Contracts
+CodeKitchen.FE -> CodeKitchen.Hosting -> adapters -> CodeKitchen.Application -> Contracts
+```
+
+- `Contracts` has no business behavior and no project references.
+- `Application` has no SQL, git, process, filesystem, Uno, or QuickMarkup code.
+- `Storage.Sqlite`, `Git`, and `Platform` implement ports and make no business decisions.
+- `Hosting` is the only backend composition root. The UI never constructs adapters; its own
+  `KitchenUiComposition` creates state models and pages.
+- The frontend talks only to feature APIs and receives DTOs.
+- No static mutable stores, no god provider, no service locator for business services.
+- Business logic is stateless per request. Durable state lives in SQLite.
+
+## Native AOT
+
+- Libraries set `IsAotCompatible=true`; the app publishes with `PublishAot=true`.
+- Construct object graphs with `new` or explicit factories. No `Activator.CreateInstance`,
+  `Type.GetType`, `Assembly.Load`, assembly scanning, runtime code generation, or `dynamic`.
+- Use a source-generated `JsonSerializerContext`; never rely on reflection-based serialization.
+- Product UI is created by the composition root, not by `Frame.Navigate(Type)` or XAML type strings.
+- A dependency must be AOT-compatible. Reject packages that need reflection or runtime compilation.
+- Verify with:
+
+```bash
+dotnet publish CodeKitchen/CodeKitchen.csproj -c Release -f net11.0-desktop -r linux-x64 \
+  -p:PublishAot=true -p:TrimmerSingleWarn=false
+```
+
+  Warnings from Uno's own Win32, macOS, and WebView code are expected; warnings from CodeKitchen
+  code are defects.
+
+## Async and transactions
+
+- Everything that can block is async. No `.Wait`, `.Result`, `_ =`, or `async void`.
+- Background work is owned and cancelled with its session. Exceptions must surface.
+- Database transactions are short. Never hold one open across git, a setup script, or an agent call.
+- Commit a reservation and its operation row before starting external work.
+- Git mutations are serialized and non-cancellable. Queries are cancellable.
+- Expected failures return `Result` with a `KitchenError`; exceptions are for programmer errors.
+
+## Git and ownership safety
+
+- A kitchen is a repository identity, an order is a task, a bench is a CodeKitchen-owned worktree.
+- CodeKitchen acts only on branches referenced by an order and worktrees referenced by a bench.
+- Never adopt an existing directory or worktree as a bench.
+- Never run destructive git on a user repository from a test, script, or ad-hoc command.
+  No `git reset --hard`, `git clean`, branch deletion, or worktree removal outside the defined flows.
+- A dirty bench is never selected for new work. Checks are point-in-time, not continuous.
+- Normal serve and abandon require a clean bench. Discarding changes is the separate, confirmed
+  `AbandonAndDiscardAsync` flow.
+- After a failed activation, release the bench only when the safety check in
+  `high level design.md` §8.3 passes; otherwise keep the reservation and its diagnostic.
+- Never delete or reset a worktree to "repair" an unknown state. Manifest the error instead.
+
+## Testing isolation
+
+- Tests use temporary git repositories and a temporary `CODEKITCHEN_HOME`.
+- Never point a test at `~/.codekitchen` or the user's real repository.
+- Git tests use the real `git` CLI; that is the external contract.
+- Storage tests start from an empty database and apply every migration.
+- Do not require network access, third-party accounts, or an installed agent CLI.
+
+## Persistence rules
+
+- All SQL lives in `CodeKitchen.Storage.Sqlite`; no SQL strings elsewhere.
+- Every connection sets WAL, foreign keys, and a busy timeout.
+- Order and bench ids use `INTEGER PRIMARY KEY AUTOINCREMENT`; never `MAX(id) + 1`.
+- The bench row owns the order assignment through a unique `assigned_order_id`.
+- Timestamps are UTC Unix milliseconds.
+- Migrations are embedded, ordered, and transactional. Refuse to open a newer schema.
+- Operation rows are written before mutating git/filesystem work.
+
+## Frontend rules
+
+- Load `.agents/skills/quickmarkup/SKILL.md` before writing or editing QuickMarkup.
+- QuickMarkup is reactive, not MVVM. Use `[QuickRefs]` for screen state and
+  `[QuickMarkupConstructor]` parameters for dependencies.
+- `KitchenUiComposition` is the FE composition root: it creates state models and pages and owns
+  their lifetime. Never place an `IServiceProvider` or a god provider in a component.
+- Constructor arguments are stable and evaluated once. Changing data goes through reactive refs or
+  `required` refs, including when a parent passes it to a child in markup.
+- `provide`/`inject` is for stable shell context only, not for business services.
+- Feature state models are recreated when the kitchen changes. No stale state leaks.
+- Long-running mutations go through `OperationFeedState`; a card never calls an API directly.
+- No blanket "refresh all". Mutations return the affected DTO; events trigger targeted reloads.
+- `null` means absent; do not use `""` for a missing value.
+
+## Visual design: Fluent first
+
+- Use native WinUI/Uno controls and their default styles.
+- Use theme resources for colors, brushes, spacing, and typography. No hex colors, custom brushes,
+  or hardcoded sizes when a theme resource exists.
+- Support light, dark, and high contrast. Never assume a specific background.
+- Do not apply Card background or stroke to interactive controls.
+- Use built-in `FontIcon`/`SymbolIcon` glyphs instead of image assets for actions and status.
+- Every action needs `AutomationProperties.AutomationId`, a keyboard path, and a visible focus state.
+- Custom styling needs a reason; the independent status glyphs are the main exception.
+
+## Windows portability
+
+CodeKitchen is desktop-focused, but keep code portable to a Windows target:
+
+- Use all four `Thickness` arguments; the two-value constructor is not available on WinUI.
+- Construct brushes explicitly; do not rely on implicit `Brush` conversion from `Colors`.
+- Window-bound dialogs and pickers go through a window helper. Never pass a null window.
+- Prefer compile-time OS constants over runtime `OperatingSystem.Is...` checks when behavior differs
+  per target.
+
+## Repository conventions
+
+- Do not stage or commit changes unless the user asks.
+- Do not add packages without a need; update `Directory.Packages.props`, not a project file.
+- Keep comments rare. Do not restate code, and do not leave revision residue.
+- Markdown lines stay under 150 characters; run `scripts/validate-markdown-lines.sh`.
+- Prefer targeted searches and edits. Do not run filesystem-wide `find /` commands.
