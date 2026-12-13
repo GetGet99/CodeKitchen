@@ -1,9 +1,9 @@
+using CodeKitchen.FE;
 using CodeKitchen.FE.State;
 
 namespace CodeKitchen.FE.Pages.Benches;
 
 [QuickMarkup("""
-    using CodeKitchen.FE.Pages;
     <root>
         <StackPanel Spacing=12 MaxWidth=860 @Loaded+=`await LoadOnceAsync()`>
             <TextBlock Text="Kitchen Benches" FontSize=28 FontWeight=`FontWeights.SemiBold` />
@@ -30,9 +30,9 @@ namespace CodeKitchen.FE.Pages.Benches;
                             </StackPanel>
                             <StackPanel Orientation=Horizontal Spacing=8 HorizontalAlignment=Right VerticalAlignment=Top>
                                 <Button Visibility=`Vis(bench.State == BenchState.Available)` Content="Delete" AutomationProperties.AutomationId=`$"BenchDelete_{bench.Number}"`
-                                        @Click+=`RequestRemoval(bench.Number)` />
+                                        @Click+=`await RequestRemovalAsync(bench.Number)` />
                                 <Button Visibility=`Vis(bench.State == BenchState.Available)` Content="Release ownership" AutomationProperties.AutomationId=`$"BenchRelease_{bench.Number}"`
-                                        @Click+=`RequestRelease(bench.Number)` />
+                                        @Click+=`await RequestReleaseAsync(bench.Number)` />
                                 <Button Content="Recheck" AutomationProperties.AutomationId=`$"BenchRecheck_{bench.Number}"`
                                         @Click+=`await RecheckAsync(bench.Number)` />
                                 <Button Visibility=`Vis(bench.State != BenchState.Available && bench.OrderNumber is not null)` Content="Open order" AutomationProperties.AutomationId=`$"BenchOpenOrder_{bench.Number}"`
@@ -48,18 +48,13 @@ namespace CodeKitchen.FE.Pages.Benches;
                     IsEnabled=`!IsRemovingAll`
                     @Click+=`await RemoveUnusedAsync()` />
 
-            <Border Visibility=`Vis(ConfirmRemovalBench is not null)`>
-                <ConfirmDialog(`"Delete bench"`, `$"Remove bench {ConfirmRemovalBench.GetValueOrDefault():D2} and its worktree?"`, `"Delete"`) ConfirmRequested+=`ConfirmRemovalTriggered` CancelRequested+=`ClearRemoval` />
-            </Border>
-            <Border Visibility=`Vis(ConfirmReleaseBench is not null)`>
-                <ConfirmDialog(`"Release ownership"`, `$"Stop managing bench {ConfirmReleaseBench.GetValueOrDefault():D2}? The directory stays on disk."`, `"Release"`) ConfirmRequested+=`ConfirmReleaseTriggered` CancelRequested+=`ClearRelease` />
-            </Border>
         </StackPanel>
     </root>
     """)]
 public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
 {
     private BenchesState state = null!;
+    private WindowDialogService dialogs = null!;
     private bool _hasLoaded;
 
     private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
@@ -71,8 +66,6 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
     private bool IsRemovingAll => state.IsRemovingAll;
     private string? RemovalReport => state.RemovalReport;
     private string? ActionError => state.ActionError;
-    private long? ConfirmRemovalBench => state.ConfirmRemovalBench;
-    private long? ConfirmReleaseBench => state.ConfirmReleaseBench;
     private IReadOnlyList<BenchInfo> Benches => state.Benches;
     private KitchenCapacity? Capacity => state.Capacity;
 
@@ -86,10 +79,11 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
     };
 
     [QuickMarkupConstructor]
-    private void Ctor(BenchesState benchesState)
+    private void Ctor(BenchesState benchesState, WindowDialogService windowDialogs)
     {
         state = benchesState;
-        Init(benchesState);
+        dialogs = windowDialogs;
+        Init(benchesState, windowDialogs);
     }
 
     private async Task LoadAsync()
@@ -110,34 +104,46 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
 
     private void OpenOrder(long number) => state.OpenOrder(number);
 
-    private void RequestRemoval(long number) => state.ConfirmRemovalBench = number;
-
-    private void RequestRelease(long number) => state.ConfirmReleaseBench = number;
-
-    private void ClearRemoval() => state.ConfirmRemovalBench = null;
-
-    private void ClearRelease() => state.ConfirmReleaseBench = null;
-
-    private Task ConfirmRemovalTriggered() => ConfirmRemovalAsync();
-
-    private Task ConfirmReleaseTriggered() => ConfirmReleaseAsync();
-
     private async Task RecheckAsync(long number)
     {
         await state.RecheckAsync(number);
     }
 
-    private async Task ConfirmRemovalAsync()
+    private async Task RequestRemovalAsync(long number)
     {
-        if (state.ConfirmRemovalBench is { } number)
+        var dialog = new ContentDialog
+        {
+            Title = "Delete bench",
+            Content = new TextBlock
+            {
+                Text = $"Remove bench {number:D2} and its worktree?",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             await state.RemoveAsync(number);
         }
     }
 
-    private async Task ConfirmReleaseAsync()
+    private async Task RequestReleaseAsync(long number)
     {
-        if (state.ConfirmReleaseBench is { } number)
+        var dialog = new ContentDialog
+        {
+            Title = "Release ownership",
+            Content = new TextBlock
+            {
+                Text = $"Stop managing bench {number:D2}? The directory stays on disk.",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = "Release ownership",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             await state.ReleaseOwnershipAsync(number);
         }

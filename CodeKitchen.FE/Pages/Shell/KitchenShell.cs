@@ -1,3 +1,4 @@
+using CodeKitchen.FE;
 using CodeKitchen.FE.State;
 using CodeKitchen.FE.Pages.Board;
 using CodeKitchen.FE.Pages.Benches;
@@ -64,6 +65,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IDi
     private LogbookState logbookState = null!;
     private SettingsState settingsState = null!;
     private OperationFeedState feed = null!;
+    private WindowDialogService dialogs = null!;
 
     private UIElement? _boardPage;
     private UIElement? _orderPage;
@@ -87,7 +89,8 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IDi
         BenchesState benches,
         LogbookState logbook,
         SettingsState settings,
-        OperationFeedState operationFeed)
+        OperationFeedState operationFeed,
+        WindowDialogService windowDialogs)
     {
         Shell = shell;
         setupState = setup;
@@ -97,11 +100,12 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IDi
         logbookState = logbook;
         settingsState = settings;
         feed = operationFeed;
-        Init(shell, setup, board, order, benches, logbook, settings, operationFeed);
+        dialogs = windowDialogs;
+        Init(shell, setup, board, order, benches, logbook, settings, operationFeed, windowDialogs);
 
-        _boardPage = new OrderBoardPage(boardState).MarkupNode;
-        _orderPage = new OrderPage(orderState, Shell).MarkupNode;
-        _benchesPage = new BenchesPage(benchesState).MarkupNode;
+        _boardPage = new OrderBoardPage(boardState, dialogs).MarkupNode;
+        _orderPage = new OrderPage(orderState, Shell, dialogs).MarkupNode;
+        _benchesPage = new BenchesPage(benchesState, dialogs).MarkupNode;
         _logbookPage = new LogbookPage(logbookState, Shell).MarkupNode;
         _settingsPage = new SettingsPage(settingsState).MarkupNode;
         _setupPage = new KitchenSetupPage(setupState).MarkupNode;

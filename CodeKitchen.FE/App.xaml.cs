@@ -33,7 +33,10 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             .AddCodeKitchenHosting()
             .BuildServiceProvider();
         var runtime = _provider.GetRequiredService<IKitchenRuntime>();
-        _currentUi = new KitchenUiComposition(runtime);
+        _currentUi = new KitchenUiComposition(
+            runtime,
+            new WindowDialogService(mainWindow),
+            new WindowFolderPickerService(mainWindow));
         _currentUi.ContentChanged += content => mainWindow.Child = content;
         mainWindow.Child = _currentUi.CreatePicker();
 

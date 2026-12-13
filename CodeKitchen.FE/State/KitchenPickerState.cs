@@ -4,7 +4,6 @@ namespace CodeKitchen.FE.State;
     bool IsLoading = true;
     string? ErrorMessage;
     `IReadOnlyList<RecentKitchen>` Recents = `Array.Empty<RecentKitchen>()`;
-    string FolderPath = "";
     bool IsOpening;
     string? OpenError;
     """)]
@@ -34,11 +33,11 @@ public partial class KitchenPickerState
         Recents = result.Value!;
     }
 
-    public async Task<bool> OpenFolderAsync()
+    public async Task<bool> OpenFolderAsync(string folderPath)
     {
-        if (string.IsNullOrWhiteSpace(FolderPath))
+        if (string.IsNullOrWhiteSpace(folderPath))
         {
-            OpenError = "Enter a repository folder path.";
+            OpenError = "Choose a repository folder.";
             return false;
         }
 
@@ -46,7 +45,7 @@ public partial class KitchenPickerState
         OpenError = null;
         try
         {
-            var opened = await _openFolder(FolderPath.Trim());
+            var opened = await _openFolder(folderPath.Trim());
             if (opened.Status == KitchenOpenStatus.Opened)
             {
                 return true;

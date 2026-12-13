@@ -139,6 +139,11 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 - `provide`/`inject` is for stable shell context only, not for business services.
 - Feature state models are recreated when the kitchen changes. No stale state leaks.
 - Long-running mutations go through `OperationFeedState`; a card never calls an API directly.
+- Use awaited `ContentDialog`s for modal forms and confirmations instead of page-tree overlays, so
+  platform dismissal and focus behavior stay native. Put form content in typed QuickMarkup components.
+- Pass a window-bound dialog helper explicitly; it sets `XamlRoot` before `ShowAsync`.
+- Close dialogs before long operations and use the operation feed for progress. Set
+  `DefaultButton=Close` for destructive confirmations so Enter cancels.
 - No blanket "refresh all". Mutations return the affected DTO; events trigger targeted reloads.
 - `null` means absent; do not use `""` for a missing value.
 

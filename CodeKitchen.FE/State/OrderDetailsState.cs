@@ -6,7 +6,6 @@ namespace CodeKitchen.FE.State;
     OrderDetail? Detail;
     bool IsServing;
     bool IsAbandoning;
-    bool ConfirmDiscard;
     string? ActionError;
     """)]
 public partial class OrderDetailsState
@@ -46,16 +45,13 @@ public partial class OrderDetailsState
 
     public Task AbandonAsync() => FinishAsync(FinishDisposition.Abandoned);
 
-    public void RequestAbandonAndDiscard() => ConfirmDiscard = true;
-
     public async Task AbandonAndDiscardAsync()
     {
-        if (!ConfirmDiscard || Detail is null)
+        if (Detail is null)
         {
             return;
         }
 
-        ConfirmDiscard = false;
         var number = Detail.Number;
         ActionError = null;
         var ok = await _feed.RunAsync($"Abandoning order #{number:D3} with discard", () => _orders.AbandonAndDiscardAsync(number));

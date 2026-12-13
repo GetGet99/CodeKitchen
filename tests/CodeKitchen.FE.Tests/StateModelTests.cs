@@ -28,6 +28,8 @@ public sealed class FakeBoardApi : IOrderBoardApi
 
 public sealed class FakeOrderApi : IOrderApi
 {
+    public List<CreateOrderRequest> Creates { get; } = [];
+
     public List<StartOrderRequest> Starts { get; } = [];
 
     public List<FinishOrderRequest> Finishes { get; } = [];
@@ -47,8 +49,11 @@ public sealed class FakeOrderApi : IOrderApi
     public Task<Result<OrderDetail>> GetAsync(long orderNumber, CancellationToken ct) =>
         Task.FromResult(DetailResult);
 
-    public Task<Result<OrderDetail>> CreateAsync(CreateOrderRequest request, CancellationToken ct) =>
-        Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(3, request.Title, OrderStatus.Planned, null, null, null, DateTimeOffset.UtcNow, null, null)));
+    public Task<Result<OrderDetail>> CreateAsync(CreateOrderRequest request, CancellationToken ct)
+    {
+        Creates.Add(request);
+        return Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(3, request.Title, OrderStatus.Planned, null, null, null, DateTimeOffset.UtcNow, null, null)));
+    }
 
     public Task<Result<OrderDetail>> StartAsync(StartOrderRequest request)
     {
@@ -75,6 +80,21 @@ public sealed class FakeRefsApi : IGitRefsApi
         Task.FromResult(Result<RefCatalog>.Ok(new RefCatalog(["main"], [], "main", "main")));
 }
 
+public sealed class FakeWorkspaceApi : IWorkspaceApi
+{
+    public List<(long BenchNumber, WorkspaceTarget Target)> OpenedBenches { get; } = [];
+
+    public Result OpenResult { get; set; } = Result.Ok();
+
+    public Task<Result> OpenBenchAsync(long benchNumber, WorkspaceTarget target)
+    {
+        OpenedBenches.Add((benchNumber, target));
+        return Task.FromResult(OpenResult);
+    }
+
+    public Task<Result> OpenKitchenAsync(WorkspaceTarget target) => Task.FromResult(Result.Ok());
+}
+
 public sealed class FakeOperationApi : IOperationApi
 {
     public Task<Result<OperationInfo>> GetAsync(long operationId, CancellationToken ct) =>
@@ -98,6 +118,8 @@ public sealed class TestBed : IDisposable
 
     public FakeRefsApi Refs { get; } = new();
 
+    public FakeWorkspaceApi Workspace { get; } = new();
+
     public KitchenShellState Shell { get; } = new();
 
     public ToastsState Toasts { get; } = new();
@@ -108,7 +130,7 @@ public sealed class TestBed : IDisposable
 
     public TestBed()
     {
-        BoardState = new OrderBoardState(Board, Orders, Refs, Feed, Shell, Toasts);
+        BoardState = new OrderBoardState(Board, Orders, Refs, Workspace, Feed, Shell, Toasts);
     }
 
     public void Dispose() => Toasts.Dispose();
@@ -117,11 +139,24 @@ public sealed class TestBed : IDisposable
 public class OrderBoardStateTests
 {
     [Fact]
-    public void ConfirmDiscardOrderNumber_IsNullInitially()
+    public async Task OpenBenchAsync_UsesRequestedTarget()
     {
         using var bed = new TestBed();
 
-        Assert.Null(bed.BoardState.ConfirmDiscardOrderNumber);
+        await bed.BoardState.OpenBenchAsync(1, WorkspaceTarget.Terminal);
+
+        Assert.Equal((1, WorkspaceTarget.Terminal), Assert.Single(bed.Workspace.OpenedBenches));
+    }
+
+    [Fact]
+    public async Task OpenBenchAsync_SurfacesLaunchFailure()
+    {
+        using var bed = new TestBed();
+        bed.Workspace.OpenResult = Result.Fail(KitchenErrorCode.Unexpected, "Could not launch terminal.");
+
+        await bed.BoardState.OpenBenchAsync(1, WorkspaceTarget.Terminal);
+
+        Assert.Equal("Could not launch terminal.", bed.BoardState.ActionError);
     }
 
     [Fact]
@@ -168,7 +203,7 @@ public class OrderBoardStateTests
     }
 
     [Fact]
-    public async Task RequestAbandonAsync_RequiresConfirmationForUnhealthyBench()
+    public async Task AbandonAndDiscardAsync_AbandonsOrderAfterConfirmation()
     {
         using var bed = new TestBed();
         var dirtyCard = bed.Board.Board.Active[0] with
@@ -176,50 +211,46 @@ public class OrderBoardStateTests
             Bench = new BenchRef(1, "/benches/bench-001", BenchState.Occupied, BenchHealth.Dirty)
         };
 
-        await bed.BoardState.RequestAbandonAsync(dirtyCard);
-
-        Assert.Equal(dirtyCard.Number, bed.BoardState.ConfirmDiscardOrderNumber);
         Assert.Empty(bed.Orders.Finishes);
         Assert.Empty(bed.Orders.Discards);
 
-        await bed.BoardState.ConfirmAbandonAndDiscardAsync();
+        await bed.BoardState.AbandonAndDiscardAsync(dirtyCard.Number);
 
-        Assert.Null(bed.BoardState.ConfirmDiscardOrderNumber);
         Assert.Equal(dirtyCard.Number, Assert.Single(bed.Orders.Discards));
     }
 
     [Fact]
-    public async Task RequestAbandonAsync_AbandonsHealthyBenchWithoutDiscard()
+    public async Task FinishAsync_AbandonsHealthyBenchWithoutDiscard()
     {
         using var bed = new TestBed();
         var card = bed.Board.Board.Active[0];
 
-        await bed.BoardState.RequestAbandonAsync(card);
+        await bed.BoardState.FinishAsync(card.Number, FinishDisposition.Abandoned);
 
         Assert.Equal(new FinishOrderRequest(card.Number, FinishDisposition.Abandoned), Assert.Single(bed.Orders.Finishes));
         Assert.Empty(bed.Orders.Discards);
     }
 
     [Fact]
-    public async Task OpenStartDialog_PreselectsDefaultRef()
+    public async Task OpenStartDialog_PreparesDefaultRef()
     {
         using var bed = new TestBed();
         await bed.BoardState.OpenStartDialogAsync(2);
 
-        Assert.True(bed.BoardState.ShowStartDialog);
+        Assert.Equal(2, bed.BoardState.StartingOrderNumber);
         Assert.Equal("main", bed.BoardState.StartBaseRef);
     }
 
     [Fact]
-    public async Task CreateOrder_OpensDialogAndCreates()
+    public async Task CreateOrder_PreparesDraftAndCreates()
     {
         using var bed = new TestBed();
         bed.BoardState.OpenCreateDialog();
-        Assert.True(bed.BoardState.ShowCreateDialog);
+        Assert.Equal("", bed.BoardState.NewOrderTitle);
 
         bed.BoardState.NewOrderTitle = "Cook something";
         await bed.BoardState.CreateAsync();
-        Assert.False(bed.BoardState.ShowCreateDialog);
+        Assert.Equal("Cook something", Assert.Single(bed.Orders.Creates).Title);
     }
 
     [Fact]
@@ -269,7 +300,7 @@ public class KitchenShellStateTests
 public class OrderDetailsStateTests
 {
     [Fact]
-    public async Task RequestAbandonAndDiscard_RequiresConfirmationEvenWhenCachedBenchIsHealthy()
+    public async Task AbandonAndDiscardAsync_AbandonsOrder()
     {
         await using var toasts = new ToastsState();
         var orderNumber = 42;
@@ -301,14 +332,8 @@ public class OrderDetailsStateTests
             toasts);
 
         await state.LoadAsync(orderNumber, CancellationToken.None);
-        state.RequestAbandonAndDiscard();
-
-        Assert.True(state.ConfirmDiscard);
-        Assert.Empty(orders.Discards);
-
         await state.AbandonAndDiscardAsync();
 
-        Assert.False(state.ConfirmDiscard);
         Assert.Equal(orderNumber, Assert.Single(orders.Discards));
         Assert.Contains($"Order #{orderNumber:D3} abandoned.", toasts.Items);
     }
@@ -388,9 +413,7 @@ public class KitchenPickerStateTests
                 KitchenOpenStatus.Failed,
                 null,
                 new KitchenError(KitchenErrorCode.NotAGitRepository, "Choose a git repository.", null, null, null))));
-        state.FolderPath = " /not-a-repository ";
-
-        var opened = await state.OpenFolderAsync();
+        var opened = await state.OpenFolderAsync(" /not-a-repository ");
 
         Assert.False(opened);
         Assert.Equal("Choose a git repository.", state.OpenError);

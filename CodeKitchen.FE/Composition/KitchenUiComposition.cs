@@ -5,6 +5,8 @@ namespace CodeKitchen.FE.Composition;
 public sealed class KitchenUiComposition : IAsyncDisposable
 {
     private readonly IKitchenRuntime _runtime;
+    private readonly WindowDialogService _dialogs;
+    private readonly WindowFolderPickerService _folderPicker;
     private readonly KitchenShellState _shell = new();
     private readonly ToastsState _toasts = new();
     private IKitchenSession? _session;
@@ -14,9 +16,14 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private string? _currentFolder;
     private KitchenShell? _kitchenShell;
 
-    public KitchenUiComposition(IKitchenRuntime runtime)
+    public KitchenUiComposition(
+        IKitchenRuntime runtime,
+        WindowDialogService dialogs,
+        WindowFolderPickerService folderPicker)
     {
         _runtime = runtime;
+        _dialogs = dialogs;
+        _folderPicker = folderPicker;
     }
 
     public event Action<UIElement>? ContentChanged;
@@ -37,7 +44,9 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     public ToastsState Toasts => _toasts;
 
     public UIElement CreatePicker() =>
-        new KitchenPickerPage(new KitchenPickerState(_runtime, OpenFolderAsync)).MarkupNode;
+        new KitchenPickerPage(
+            new KitchenPickerState(_runtime, OpenFolderAsync),
+            _folderPicker).MarkupNode;
 
     public UIElement CreateKitchenShell()
     {
@@ -47,7 +56,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         feed.StartEvents();
         _operationFeed = feed;
 
-        var board = new OrderBoardState(session.Board, session.Orders, session.Refs, feed, _shell, _toasts);
+        var board = new OrderBoardState(session.Board, session.Orders, session.Refs, session.Workspace, feed, _shell, _toasts);
         var benches = new BenchesState(session.Benches, feed, _shell, _toasts);
         var logbook = new LogbookState(session.Logbook);
         var orderDetails = new OrderDetailsState(session.Orders, feed, _shell, _toasts);
@@ -65,7 +74,8 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             benches,
             logbook,
             new SettingsState(session.Setup, _runtime.Settings, _toasts),
-            feed);
+            feed,
+            _dialogs);
         _kitchenShell = kitchenShell;
         kitchenShell.CloseKitchenRequested += CloseKitchenToPickerAsync;
         return kitchenShell.MarkupNode;

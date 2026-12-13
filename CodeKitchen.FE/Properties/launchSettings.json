@@ -2,7 +2,12 @@
   "profiles": {
     "CodeKitchen (Desktop)": {
       "commandName": "Project",
-      "compatibleTargetFramework": "desktop"
+      "compatibleTargetFramework": "desktop",
+      "environmentVariables": {
+        "CODEKITCHEN_HOME": "/mnt/LinuxProgramData/tmp/opencode/codekitchen-contentdialog/home",
+        "DISPLAY": ":0",
+        "XAUTHORITY": "/run/user/1000/xauth_FdlkEa"
+      }
     },
     "CodeKitchen (Desktop WSL2)": {
       "commandName": "WSL2",

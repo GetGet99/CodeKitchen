@@ -8,8 +8,6 @@ namespace CodeKitchen.FE.State;
     bool IsRemovingAll;
     string? RemovalReport;
     string? ActionError;
-    long? ConfirmRemovalBench;
-    long? ConfirmReleaseBench;
     """)]
 public partial class BenchesState
 {
@@ -64,7 +62,6 @@ public partial class BenchesState
 
     public async Task RemoveAsync(long benchNumber)
     {
-        ConfirmRemovalBench = null;
         ActionError = null;
         var ok = await _feed.RunAsync($"Removing bench {benchNumber:D2}", () => _benches.RemoveAsync(benchNumber));
         if (!ok)
@@ -80,7 +77,6 @@ public partial class BenchesState
 
     public async Task ReleaseOwnershipAsync(long benchNumber)
     {
-        ConfirmReleaseBench = null;
         ActionError = null;
         var ok = await _feed.RunAsync($"Releasing bench {benchNumber:D2}", () => _benches.ReleaseOwnershipAsync(benchNumber));
         if (!ok)

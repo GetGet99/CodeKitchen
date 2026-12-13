@@ -7,39 +7,33 @@ namespace CodeKitchen.FE.State;
     `IReadOnlyList<OrderCard>` Planned = `Array.Empty<OrderCard>()`;
     KitchenCapacity? Capacity;
     string? ActionError;
-    long? ConfirmDiscardOrderNumber;
-    bool ShowCreateDialog;
     string NewOrderTitle = "";
     bool CreateWithBench;
-    bool IsCreating;
     string? CreateError;
-    bool ShowStartDialog;
     long StartingOrderNumber;
     string StartBaseRef = "";
-    string? SuggestedBaseRef;
     `IReadOnlyList<string>` StartLocalBranches = `Array.Empty<string>()`;
     `IReadOnlyList<RemoteRef>` StartRemoteBranches = `Array.Empty<RemoteRef>()`;
-    bool IsStarting;
-    string? StartError;
     """)]
 public partial class OrderBoardState
 {
     private readonly IOrderBoardApi _board;
     private readonly IOrderApi _orders;
     private readonly IGitRefsApi _refs;
+    private readonly IWorkspaceApi _workspace;
     private readonly OperationFeedState _feed;
     private readonly KitchenShellState _shell;
     private readonly ToastsState _toasts;
 
-    public OrderBoardState(IOrderBoardApi board, IOrderApi orders, IGitRefsApi refs, OperationFeedState feed, KitchenShellState shell, ToastsState toasts)
+    public OrderBoardState(IOrderBoardApi board, IOrderApi orders, IGitRefsApi refs, IWorkspaceApi workspace, OperationFeedState feed, KitchenShellState shell, ToastsState toasts)
     {
         _board = board;
         _orders = orders;
         _refs = refs;
+        _workspace = workspace;
         _feed = feed;
         _shell = shell;
         _toasts = toasts;
-        ConfirmDiscardOrderNumber = null;
     }
 
     public async Task LoadAsync(CancellationToken ct)
@@ -70,71 +64,55 @@ public partial class OrderBoardState
         NewOrderTitle = "";
         CreateWithBench = false;
         CreateError = null;
-        ShowCreateDialog = true;
     }
 
-    public void CloseCreateDialog() => ShowCreateDialog = false;
+    public bool ValidateCreate()
+    {
+        CreateError = string.IsNullOrWhiteSpace(NewOrderTitle) ? "Enter an order title." : null;
+        return CreateError is null;
+    }
 
     public async Task CreateAsync()
     {
-        if (string.IsNullOrWhiteSpace(NewOrderTitle))
+        if (!ValidateCreate())
         {
-            CreateError = "Enter an order title.";
             return;
         }
 
-        IsCreating = true;
-        CreateError = null;
-        try
+        ActionError = null;
+        var result = await _orders.CreateAsync(new CreateOrderRequest(NewOrderTitle.Trim()), CancellationToken.None);
+        if (!result.IsSuccess)
         {
-            var result = await _orders.CreateAsync(new CreateOrderRequest(NewOrderTitle.Trim()), CancellationToken.None);
-            if (!result.IsSuccess)
-            {
-                CreateError = BuildError(result.Error!);
-                return;
-            }
-
-            var created = result.Value!;
-            CloseCreateDialog();
-            if (CreateWithBench)
-            {
-                await StartAsync(new StartOrderRequest(created.Number, null));
-            }
-            else
-            {
-                await LoadAsync(CancellationToken.None);
-                _toasts.Add($"Order #{created.Number:D3} created.");
-            }
+            ActionError = BuildError(result.Error!);
+            _toasts.Add(ActionError);
+            return;
         }
-        finally
+
+        var created = result.Value!;
+        if (CreateWithBench)
         {
-            IsCreating = false;
+            await StartAsync(new StartOrderRequest(created.Number, null));
+        }
+        else
+        {
+            await LoadAsync(CancellationToken.None);
+            _toasts.Add($"Order #{created.Number:D3} created.");
         }
     }
 
     public async Task StartAsync(StartOrderRequest request)
     {
-        ShowStartDialog = false;
-        IsStarting = true;
-        StartError = null;
         ActionError = null;
-        try
+        var ok = await _feed.RunAsync($"Starting order #{request.OrderNumber:D3}", () => _orders.StartAsync(request));
+        if (!ok)
         {
-            var ok = await _feed.RunAsync($"Starting order #{request.OrderNumber:D3}", () => _orders.StartAsync(request));
-            if (!ok)
-            {
-                ActionError = _feed.ErrorMessage;
-                _toasts.Add(_feed.ErrorMessage ?? "Start failed.");
-                return;
-            }
+            ActionError = _feed.ErrorMessage;
+            _toasts.Add(_feed.ErrorMessage ?? "Start failed.");
+            return;
+        }
 
-            await LoadAsync(CancellationToken.None);
-            _toasts.Add($"Order #{request.OrderNumber:D3} is cooking.");
-        }
-        finally
-        {
-            IsStarting = false;
-        }
+        await LoadAsync(CancellationToken.None);
+        _toasts.Add($"Order #{request.OrderNumber:D3} is cooking.");
     }
 
     public async Task FinishAsync(long orderNumber, FinishDisposition disposition)
@@ -153,31 +131,7 @@ public partial class OrderBoardState
         _toasts.Add($"Order #{orderNumber:D3} {disposition.ToString().ToLowerInvariant()}.");
     }
 
-    public async Task RequestAbandonAsync(OrderCard card)
-    {
-        if (card.Bench?.Health == BenchHealth.Ok)
-        {
-            await FinishAsync(card.Number, FinishDisposition.Abandoned);
-            return;
-        }
-
-        ConfirmDiscardOrderNumber = card.Number;
-    }
-
-    public void CancelDiscard() => ConfirmDiscardOrderNumber = null;
-
-    public async Task ConfirmAbandonAndDiscardAsync()
-    {
-        if (ConfirmDiscardOrderNumber is not { } orderNumber)
-        {
-            return;
-        }
-
-        ConfirmDiscardOrderNumber = null;
-        await AbandonAndDiscardAsync(orderNumber);
-    }
-
-    private async Task AbandonAndDiscardAsync(long orderNumber)
+    public async Task AbandonAndDiscardAsync(long orderNumber)
     {
         ActionError = null;
         var ok = await _feed.RunAsync($"Abandoning order #{orderNumber:D3} with discard", () => _orders.AbandonAndDiscardAsync(orderNumber));
@@ -195,22 +149,32 @@ public partial class OrderBoardState
     public async Task OpenStartDialogAsync(long orderNumber)
     {
         StartingOrderNumber = orderNumber;
-        StartError = null;
         var refs = await _refs.GetAsync(CancellationToken.None);
         if (refs.IsSuccess)
         {
             StartLocalBranches = refs.Value!.LocalBranches;
             StartRemoteBranches = refs.Value.RemoteBranches;
-            SuggestedBaseRef = refs.Value.DefaultBaseRef ?? refs.Value.SuggestedDefaultRef ?? refs.Value.LocalBranches.FirstOrDefault() ?? "";
-            StartBaseRef = SuggestedBaseRef;
+            StartBaseRef = refs.Value.DefaultBaseRef
+                ?? refs.Value.SuggestedDefaultRef
+                ?? refs.Value.LocalBranches.FirstOrDefault()
+                ?? "";
         }
-
-        ShowStartDialog = true;
     }
 
-    public void CloseStartDialog() => ShowStartDialog = false;
-
     public void OpenOrderCard(OrderCard card) => _shell.OpenOrder(card.Number);
+
+    public async Task OpenBenchAsync(long benchNumber, WorkspaceTarget target)
+    {
+        ActionError = null;
+        var result = await _workspace.OpenBenchAsync(benchNumber, target);
+        if (result.IsSuccess)
+        {
+            return;
+        }
+
+        ActionError = BuildError(result.Error!);
+        _toasts.Add(ActionError);
+    }
 
     private static string BuildError(KitchenError error) =>
         string.IsNullOrWhiteSpace(error.Hint) ? error.Message : $"{error.Message} {error.Hint}";

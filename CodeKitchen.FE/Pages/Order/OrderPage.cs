@@ -1,3 +1,4 @@
+using CodeKitchen.FE;
 using CodeKitchen.FE.State;
 
 namespace CodeKitchen.FE.Pages.Order;
@@ -29,21 +30,9 @@ namespace CodeKitchen.FE.Pages.Order;
                         <Button Content="Abandon" AutomationProperties.AutomationId="OrderAbandon"
                                 @Click+=`await AbandonAsync()` />
                         <Button Content="Discard and abandon…" AutomationProperties.AutomationId="OrderDiscardRequest"
-                                @Click+=`RequestAbandonAndDiscard()` />
+                                @Click+=`await RequestAbandonAndDiscardAsync()` />
                         <ProgressRing Visibility=`Vis(state.IsServing || state.IsAbandoning)` IsActive=true Width=20 Height=20 />
                     </StackPanel>
-                    <Border Visibility=`Vis(state.ConfirmDiscard)` Background=`dialogBrush` CornerRadius=8 Padding=16 BorderBrush=`divider` BorderThickness=1>
-                        <StackPanel Spacing=12>
-                            <TextBlock Text="Discard changes and abandon?" FontWeight=`FontWeights.SemiBold` />
-                            <TextBlock Text="This resets the bench working tree and abandons the order. Ignored files are preserved." TextWrapping=Wrap />
-                            <StackPanel Orientation=Horizontal Spacing=8 HorizontalAlignment=Right>
-                                <Button Content="Cancel" AutomationProperties.AutomationId="OrderDiscardCancel"
-                                        @Click+=`state.ConfirmDiscard = false` />
-                                <Button Content="Discard and abandon" AutomationProperties.AutomationId="OrderDiscardConfirm"
-                                        @Click+=`await AbandonAndDiscardAsync()` />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
             </StackPanel>
         </Grid>
@@ -53,20 +42,20 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
 {
     private OrderDetailsState state = null!;
     private KitchenShellState Shell = new();
+    private WindowDialogService dialogs = null!;
     private bool _hasLoaded;
 
     private Brush errorBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
-    private Brush dialogBrush => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["SolidBackgroundFillColorSecondaryBrush"];
-    private Brush divider => (Brush)global::Microsoft.UI.Xaml.Application.Current.Resources["DividerStrokeColorDefaultBrush"];
 
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
     [QuickMarkupConstructor]
-    private void Ctor(OrderDetailsState orderState, KitchenShellState shell)
+    private void Ctor(OrderDetailsState orderState, KitchenShellState shell, WindowDialogService windowDialogs)
     {
         state = orderState;
         Shell = shell;
-        Init(orderState, Shell);
+        dialogs = windowDialogs;
+        Init(orderState, Shell, windowDialogs);
     }
 
     private async Task LoadAsync()
@@ -90,9 +79,30 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
 
     private Task ServeAsync() => state.ServeAsync();
 
-    private void RequestAbandonAndDiscard() => state.RequestAbandonAndDiscard();
-
     private Task AbandonAsync() => state.AbandonAsync();
 
-    private Task AbandonAndDiscardAsync() => state.AbandonAndDiscardAsync();
+    private async Task RequestAbandonAndDiscardAsync()
+    {
+        if (state.Detail is not { } order)
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = $"Discard changes and abandon order #{order.Number:D3}?",
+            Content = new TextBlock
+            {
+                Text = "This resets the bench working tree and abandons the order. Ignored files are preserved.",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = "Discard and abandon",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
+        {
+            await state.AbandonAndDiscardAsync();
+        }
+    }
 }

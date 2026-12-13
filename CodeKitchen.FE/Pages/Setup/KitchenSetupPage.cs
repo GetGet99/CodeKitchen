@@ -7,19 +7,13 @@ namespace CodeKitchen.FE.Pages;
         <StackPanel Spacing=16 MaxWidth=720 @Loaded+=`await LoadOnceAsync()`>
             <TextBlock Text="Kitchen setup" FontSize=28 FontWeight=`FontWeights.SemiBold` />
             <TextBlock Text="Choose the default branch for orders and an optional preparation script. The script runs for every bench activation, so it must be idempotent and prefer incremental installs." TextWrapping=Wrap />
-            <TextBox Header="Default branch" PlaceholderText="main"
-                     AutomationProperties.AutomationId="SetupDefaultRef"
-                     Text<=>`DefaultBaseRef` />
+            <AutoSuggestBox Header="Default branch" PlaceholderText="Choose or type a branch"
+                            AutomationProperties.AutomationId="SetupDefaultRef"
+                            Text<=>`DefaultBaseRef`
+                            ItemsSource=`BranchSuggestions`
+                            TextChanged+=`OnDefaultRefTextChanged`
+                            SuggestionChosen+=`OnDefaultRefSuggestionChosen` />
             <TextBlock Visibility=`Vis(SuggestedDefaultRef is not null && DefaultBaseRef.Length == 0)` Text=`$"Suggested: {SuggestedDefaultRef}"` Opacity=0.7 />
-            <ComboBox Header="Local branches" PlaceholderText="Select a local branch"
-                      AutomationProperties.AutomationId="SetupLocalBranches"
-                      ItemsSource=`LocalBranches`
-                      SelectionChanged+=`OnLocalRefChanged` />
-            <ComboBox Header="Remote branches" PlaceholderText="Select a remote branch"
-                      AutomationProperties.AutomationId="SetupRemoteBranches"
-                      ItemsSource=`RemoteBranches`
-                      ItemTemplate=template (RemoteRef? remoteRef) { <TextBlock Text=`remoteRef?.FullName ?? ""` /> }
-                      SelectionChanged+=`OnRemoteRefChanged` />
             <TextBox Header="Setup script" AcceptsReturn=true TextWrapping=Wrap MinHeight=140
                      AutomationProperties.AutomationId="SetupScript"
                      Text<=>`SetupScript` />
@@ -75,8 +69,12 @@ public sealed partial class KitchenSetupPage : IQuickMarkupComponent<UIElement>
     private string? SaveError => state.SaveError;
     private string? SaveSuccess => state.SaveSuccess;
     private string? SuggestedDefaultRef => state.SuggestedDefaultRef;
-    private IReadOnlyList<string> LocalBranches => state.LocalBranches;
-    private IReadOnlyList<RemoteRef> RemoteBranches => state.RemoteBranches;
+    private IReadOnlyList<string> BranchSuggestions =>
+        state.LocalBranches
+            .Concat(state.RemoteBranches.Select(remote => remote.FullName))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(branch => branch, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private double WarningLimitValue
     {
@@ -90,19 +88,27 @@ public sealed partial class KitchenSetupPage : IQuickMarkupComponent<UIElement>
         set => state.BenchMaxLimit = value.ToString();
     }
 
-    private void OnLocalRefChanged(object sender, SelectionChangedEventArgs e)
+    private void OnDefaultRefTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e)
     {
-        if (sender is ComboBox { SelectedItem: string selected })
+        if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
         {
-            state.DefaultBaseRef = selected;
+            return;
         }
+
+        var query = sender.Text;
+        sender.ItemsSource = string.IsNullOrWhiteSpace(query)
+            ? BranchSuggestions
+            : BranchSuggestions
+                .Where(branch => branch.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToList();
     }
 
-    private void OnRemoteRefChanged(object sender, SelectionChangedEventArgs e)
+    private void OnDefaultRefSuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs e)
     {
-        if (sender is ComboBox { SelectedItem: RemoteRef selected })
+        if (e.SelectedItem is string selected)
         {
-            state.DefaultBaseRef = selected.FullName;
+            sender.Text = selected;
+            state.DefaultBaseRef = selected;
         }
     }
 
