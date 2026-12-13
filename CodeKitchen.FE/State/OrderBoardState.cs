@@ -39,6 +39,7 @@ public partial class OrderBoardState
         _feed = feed;
         _shell = shell;
         _toasts = toasts;
+        ConfirmDiscardOrderNumber = null;
     }
 
     public async Task LoadAsync(CancellationToken ct)

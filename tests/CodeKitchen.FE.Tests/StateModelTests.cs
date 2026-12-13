@@ -117,6 +117,14 @@ public sealed class TestBed : IDisposable
 public class OrderBoardStateTests
 {
     [Fact]
+    public void ConfirmDiscardOrderNumber_IsNullInitially()
+    {
+        using var bed = new TestBed();
+
+        Assert.Null(bed.BoardState.ConfirmDiscardOrderNumber);
+    }
+
+    [Fact]
     public async Task LoadAsync_PopulatesBoardAndCapacity()
     {
         using var bed = new TestBed();
