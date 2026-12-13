@@ -1,66 +1,175 @@
+using System.ComponentModel;
 using CodeKitchen.Application.Abstractions.Platform;
 using CodeKitchen.Contracts.Api;
 using CodeKitchen.Contracts.Common;
 
 namespace CodeKitchen.Platform;
 
-public sealed class WorkspaceLauncher(IProcessRunner processRunner) : IWorkspaceLauncher
+public sealed class WorkspaceLauncher(IProcessStarter processStarter, IAppSettingsApi appSettings) : IWorkspaceLauncher
 {
-    public Task<Result> OpenAsync(string path, WorkspaceTarget target, CancellationToken ct)
+    private static readonly (string Command, string? WorkingDirectoryOption)[] LinuxTerminals =
+    [
+        ("gnome-terminal", "--working-directory"),
+        ("konsole", "--workdir"),
+        ("xfce4-terminal", "--working-directory"),
+        ("mate-terminal", "--working-directory"),
+        ("xterm", "-e"),
+        ("x-terminal-emulator", null)
+    ];
+
+    public async Task<Result> OpenAsync(string path, WorkspaceTarget target, CancellationToken ct)
     {
-        var isWindows = OperatingSystem.IsWindows();
+        if (target == WorkspaceTarget.Terminal)
+        {
+            return await OpenTerminalAsync(path, ct);
+        }
+
+        if (target == WorkspaceTarget.Editor)
+        {
+            return Start(
+                new ProcessStartRequest("code", [path], path),
+                "No editor was found.",
+                "Install VS Code or make the 'code' command available on PATH.");
+        }
+
+        return Start(GetFileManagerRequest(path), "No file manager was found.", null);
+    }
+
+    private async Task<Result> OpenTerminalAsync(string path, CancellationToken ct)
+    {
+        var settingsResult = await appSettings.GetAsync(ct);
+        if (!settingsResult.IsSuccess)
+        {
+            return Result.Fail(settingsResult.Error!);
+        }
+
+        var configuredCommand = settingsResult.Value!.TerminalCommand?.Trim();
+        if (!string.IsNullOrWhiteSpace(configuredCommand))
+        {
+            return Start(
+                new ProcessStartRequest(configuredCommand, [], path),
+                "Could not launch the configured terminal.",
+                "Check the terminal command in Settings.");
+        }
+
+        var request = GetDefaultTerminalRequest(path);
+        return request is null
+            ? Result.Fail(
+                KitchenErrorCode.Unexpected,
+                "No supported terminal emulator was found.",
+                hint: "Install a terminal or configure one in Settings.")
+            : Start(
+                request,
+                "Could not launch the terminal.",
+                "Check the terminal installation or configure a terminal command in Settings.");
+    }
+
+    private static ProcessStartRequest? GetDefaultTerminalRequest(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (IsCommandAvailable("wt.exe"))
+            {
+                return new ProcessStartRequest("wt.exe", ["-d", path], path);
+            }
+
+            var shell = IsCommandAvailable("pwsh.exe") ? "pwsh.exe"
+                : IsCommandAvailable("powershell.exe") ? "powershell.exe"
+                : "cmd.exe";
+            return new ProcessStartRequest(shell, [], path);
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return new ProcessStartRequest("open", ["-a", "Terminal", path], path);
+        }
+
+        foreach (var (command, workingDirectoryOption) in LinuxTerminals)
+        {
+            if (!IsCommandAvailable(command))
+            {
+                continue;
+            }
+
+            string[] commandArguments = workingDirectoryOption switch
+            {
+                "--working-directory" or "--workdir" => [workingDirectoryOption, path],
+                "-e" => ["-e", "bash"],
+                _ => []
+            };
+            return new ProcessStartRequest(command, commandArguments, path);
+        }
+
+        return null;
+    }
+
+    private static ProcessStartRequest GetFileManagerRequest(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new ProcessStartRequest("explorer.exe", [path], path);
+        }
+
+        return new ProcessStartRequest(
+            OperatingSystem.IsMacOS() ? "open" : "xdg-open",
+            [path],
+            path);
+    }
+
+    private Result Start(ProcessStartRequest request, string message, string? hint)
+    {
         try
         {
-            return target switch
-            {
-                WorkspaceTarget.Terminal => OpenTerminalAsync(path, isWindows, ct),
-                WorkspaceTarget.Editor => OpenEditorAsync(path, isWindows, ct),
-                _ => OpenFileManagerAsync(path, isWindows, ct)
-            };
+            processStarter.Start(request);
+            return Result.Ok();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (
+            ex is Win32Exception
+                or InvalidOperationException
+                or FileNotFoundException
+                or DirectoryNotFoundException
+                or UnauthorizedAccessException
+                or ArgumentException)
         {
-            return Task.FromResult(Result.Fail(
-                KitchenErrorCode.Unexpected,
-                $"Could not launch {target}.",
-                ex.Message));
+            return Result.Fail(KitchenErrorCode.Unexpected, message, ex.Message, hint);
         }
     }
 
-    private Task<Result> OpenTerminalAsync(string path, bool isWindows, CancellationToken ct) =>
-        RunAsync(
-            isWindows ? "cmd.exe" : "x-terminal-emulator",
-            isWindows ? new List<string> { "/k", "cd", "/d", path } : new List<string> { "--working-directory", path },
-            "No terminal emulator was found.",
-            "Install a terminal or configure one in Settings.",
-            ct);
-
-    private Task<Result> OpenEditorAsync(string path, bool isWindows, CancellationToken ct) =>
-        RunAsync(
-            isWindows ? "code" : "code",
-            new List<string> { path },
-            "No editor was found.",
-            "Install VS Code or configure an editor command in Settings.",
-            ct);
-
-    private Task<Result> OpenFileManagerAsync(string path, bool isWindows, CancellationToken ct) =>
-        RunAsync(
-            isWindows ? "explorer.exe" : "xdg-open",
-            isWindows ? new List<string> { path } : new List<string> { path },
-            "No file manager was found.",
-            null,
-            ct);
-
-    private async Task<Result> RunAsync(
-        string fileName,
-        IReadOnlyList<string> arguments,
-        string missingMessage,
-        string? hint,
-        CancellationToken ct)
+    private static bool IsCommandAvailable(string command)
     {
-        var result = await processRunner.RunAsync(new ProcessRequest(fileName, arguments, null, null, null, null), ct);
-        return result.ExitCode == 0
-            ? Result.Ok()
-            : Result.Fail(KitchenErrorCode.Unexpected, missingMessage, result.StandardError, hint);
+        var path = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        var extensions = OperatingSystem.IsWindows()
+            ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [];
+
+        foreach (var directory in path.Split(Path.PathSeparator))
+        {
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                continue;
+            }
+
+            var candidate = Path.Combine(directory, command);
+            if (File.Exists(candidate))
+            {
+                return true;
+            }
+
+            foreach (var extension in extensions)
+            {
+                if (File.Exists(candidate + extension))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

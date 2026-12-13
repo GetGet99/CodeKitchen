@@ -12,9 +12,19 @@ public sealed record ProcessRequest(
 
 public sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
 
+public sealed record ProcessStartRequest(
+    string FileName,
+    IReadOnlyList<string> Arguments,
+    string? WorkingDirectory);
+
 public interface IProcessRunner
 {
     Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken ct);
+}
+
+public interface IProcessStarter
+{
+    void Start(ProcessStartRequest request);
 }
 
 public interface IShellRunner

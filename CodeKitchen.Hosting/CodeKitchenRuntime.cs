@@ -49,7 +49,7 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
         var context = prepared.Context;
         try
         {
-            var (provider, session) = KitchenSessionFactory.Create(context);
+            var (provider, session) = KitchenSessionFactory.Create(context, _settings);
             _sessionProvider = provider;
             _context = context;
             _session = session;

@@ -8,6 +8,7 @@ public static class DependencyInjection
     public static IServiceCollection AddCodeKitchenPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IProcessRunner, ProcessRunner>();
+        services.AddSingleton<IProcessStarter, ProcessStarter>();
         services.AddSingleton<IShellRunner, ShellRunner>();
         services.AddSingleton<IFileSystem, FileSystem>();
         services.AddSingleton<IClock, SystemClock>();

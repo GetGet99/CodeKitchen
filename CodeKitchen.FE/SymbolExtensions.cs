@@ -9,5 +9,7 @@ internal static class SymbolExtensions
         public static Symbol Code => (Symbol)0xe943;
 
         public static Symbol Terminal => (Symbol)0xe756;
+
+        public static Symbol CheckMark => (Symbol)0xe73e;
     }
 }

@@ -24,7 +24,7 @@ namespace CodeKitchen.FE.Pages.Settings;
             <TextBox Header="Editor command" PlaceholderText="code"
                      AutomationProperties.AutomationId="SettingsEditor"
                      Text<=>`EditorCommandValue` />
-            <TextBox Header="Terminal command" PlaceholderText="x-terminal-emulator"
+            <TextBox Header="Terminal command" PlaceholderText="Auto-detect or e.g. gnome-terminal"
                      AutomationProperties.AutomationId="SettingsTerminal"
                      Text<=>`TerminalCommandValue` />
             <TextBlock Visibility=`Vis(SaveError is not null)` Text=`SaveError` Foreground=`errorBrush` />

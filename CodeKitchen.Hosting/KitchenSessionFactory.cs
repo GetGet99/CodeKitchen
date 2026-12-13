@@ -21,10 +21,13 @@ namespace CodeKitchen.Hosting;
 
 public sealed class KitchenSessionFactory
 {
-    public static (ServiceProvider Provider, IKitchenSession Session) Create(KitchenContext context)
+    public static (ServiceProvider Provider, IKitchenSession Session) Create(
+        KitchenContext context,
+        IAppSettingsApi appSettings)
     {
         var services = new ServiceCollection();
         services.AddSingleton(context);
+        services.AddSingleton(appSettings);
         services.AddCodeKitchenApplication();
         services.AddCodeKitchenPlatform();
         services.AddCodeKitchenGit();

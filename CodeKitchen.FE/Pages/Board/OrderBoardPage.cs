@@ -8,26 +8,35 @@ namespace CodeKitchen.FE.Pages.Board;
         <Grid @Loaded+=`await LoadOnceAsync()`>
             <StackPanel Spacing=8>
                 <TextBlock Text="Order Board" FontSize=28 FontWeight=`FontWeights.SemiBold` />
-                <TextBlock Visibility=`Vis(ErrorMessage is not null)` Text=`ErrorMessage` Foreground=`errorBrush` />
+                <TextBlock Visibility=`Vis(ErrorMessage is not null)` Text=`ErrorMessage` Foreground=`errorBrush`
+                           MaxWidth=400 TextWrapping=Wrap HorizontalAlignment=Left />
                 <ProgressRing Visibility=`Vis(IsLoading && Active.Count == 0 && Planned.Count == 0)` IsActive=true />
                 if (`Active.Count > 0`) {
                     <StackPanel Spacing=8 Margin=`new Thickness(0,16,0,0)`>
                         <TextBlock Text="Active" FontWeight=`FontWeights.SemiBold` />
                         foreach (var card in `Active`) {
-                            <Border CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,0,12)`>
-                                <StackPanel Spacing=8>
-                                    <StackPanel Orientation=Horizontal Spacing=8>
+                            <Border Width=400 Height=220 HorizontalAlignment=Left CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,0,12)`>
+                                <Grid RowDefinitions=<>
+                                    <RowDefinition Height=Auto />
+                                    <RowDefinition />
+                                    <RowDefinition Height=Auto />
+                                </>>
+                                    <StackPanel Grid.Row=0 Orientation=Horizontal Spacing=8>
                                         <TextBlock Text=`$"#{card.Number:D3}"` FontWeight=`FontWeights.SemiBold` />
                                         <OrderStatusIcon(`card.Status`) />
                                         <TextBlock Text=`card.Status.ToString()` Opacity=0.7 />
                                         <TextBlock Visibility=`Vis(card.Bench is not null)` Text=`$"Bench {card.Bench?.Number:D2}"` Opacity=0.7 />
                                     </StackPanel>
-                                    <TextBlock Text=`card.Title` FontSize=18 FontWeight=`FontWeights.SemiBold` TextWrapping=Wrap />
-                                    <TextBlock Visibility=`Vis(card.BranchName is not null)` Text=`card.BranchName` Opacity=0.6 />
-                                    <Grid ColumnDefinitions=<>
+                                    <StackPanel Grid.Row=1 Spacing=4 VerticalAlignment=Top>
+                                        <TextBlock Text=`card.Title` FontSize=18 FontWeight=`FontWeights.SemiBold`
+                                                   TextWrapping=Wrap MaxLines=2 TextTrimming=CharacterEllipsis />
+                                        <TextBlock Visibility=`Vis(card.BranchName is not null)` Text=`card.BranchName`
+                                                   Opacity=0.6 MaxLines=1 TextTrimming=CharacterEllipsis />
+                                    </StackPanel>
+                                    <Grid Grid.Row=2 ColumnDefinitions=<>
                                         <ColumnDefinition />
                                         <ColumnDefinition Width=Auto />
-                                    </>>
+                                    </> ColumnSpacing=16>
                                         <StackPanel Orientation=Horizontal Spacing=4 VerticalAlignment=Center>
                                             <Button Padding=`new Thickness(6,4,6,4)` ToolTipService.ToolTip="View order details"
                                                     AutomationProperties.Name="View order details"
@@ -56,7 +65,7 @@ namespace CodeKitchen.FE.Pages.Board;
                                                 </Button>
                                             }
                                         </StackPanel>
-                                        <SplitButton Grid.Column=1 AutomationProperties.Name="Mark as served"
+                                        <SplitButton Grid.Column=1 Padding=`new Thickness(6,4,6,4)` AutomationProperties.Name="Mark as served"
                                                      AutomationProperties.AutomationId=`$"CardServe_{card.Number}"`
                                                      IsEnabled=`card.Bench?.Health == BenchHealth.Ok`
                                                      @Click+=`await ServeConfirmed(card)`
@@ -66,10 +75,10 @@ namespace CodeKitchen.FE.Pages.Board;
                                                             AutomationProperties.AutomationId=`$"CardAbandon_{card.Number}"`
                                                             @Click+=`await RequestAbandonAsync(card)` />
                                         </MenuFlyout>>
-                                            <TextBlock Text="Mark as served" />
+                                            <FontIcon Glyph=`((char)Symbol.CheckMark).ToString()` FontSize=11 />
                                         </SplitButton>
                                     </Grid>
-                                </StackPanel>
+                                </Grid>
                             </Border>
                         }
                     </StackPanel>
@@ -78,15 +87,20 @@ namespace CodeKitchen.FE.Pages.Board;
                     <StackPanel Spacing=8 Margin=`new Thickness(0,16,0,0)`>
                         <TextBlock Text="Planned" FontWeight=`FontWeights.SemiBold` />
                         foreach (var card in `Planned`) {
-                            <Border CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,0,12)`>
-                                <StackPanel Spacing=8>
-                                    <StackPanel Orientation=Horizontal Spacing=8>
+                            <Border Width=400 Height=220 HorizontalAlignment=Left CornerRadius=8 BorderBrush=`divider` BorderThickness=1 Padding=16 Margin=`new Thickness(0,0,0,12)`>
+                                <Grid RowDefinitions=<>
+                                    <RowDefinition Height=Auto />
+                                    <RowDefinition />
+                                    <RowDefinition Height=Auto />
+                                </>>
+                                    <StackPanel Grid.Row=0 Orientation=Horizontal Spacing=8>
                                         <TextBlock Text=`$"#{card.Number:D3}"` FontWeight=`FontWeights.SemiBold` />
                                         <OrderStatusIcon(`card.Status`) />
                                         <TextBlock Text=`card.Status.ToString()` Opacity=0.7 />
                                     </StackPanel>
-                                    <TextBlock Text=`card.Title` FontSize=18 FontWeight=`FontWeights.SemiBold` TextWrapping=Wrap />
-                                    <Grid ColumnDefinitions=<>
+                                    <TextBlock Grid.Row=1 Text=`card.Title` FontSize=18 FontWeight=`FontWeights.SemiBold`
+                                               TextWrapping=Wrap MaxLines=2 TextTrimming=CharacterEllipsis VerticalAlignment=Top />
+                                    <Grid Grid.Row=2 ColumnDefinitions=<>
                                         <ColumnDefinition />
                                         <ColumnDefinition Width=Auto />
                                     </>>
@@ -115,7 +129,7 @@ namespace CodeKitchen.FE.Pages.Board;
                                             </StackPanel>
                                         </SplitButton>
                                     </Grid>
-                                </StackPanel>
+                                </Grid>
                             </Border>
                         }
                     </StackPanel>
@@ -126,7 +140,8 @@ namespace CodeKitchen.FE.Pages.Board;
                 <Button Content="New order" AutomationProperties.AutomationId="NewOrder"
                         HorizontalAlignment=Left Margin=`new Thickness(0,16,0,0)`
                         @Click+=`await CreateOrderAsync()` />
-                <TextBlock Visibility=`Vis(ActionError is not null)` Text=`ActionError` Foreground=`errorBrush` />
+                <TextBlock Visibility=`Vis(ActionError is not null)` Text=`ActionError` Foreground=`errorBrush`
+                           MaxWidth=400 TextWrapping=Wrap HorizontalAlignment=Left />
             </StackPanel>
         </Grid>
     </root>
