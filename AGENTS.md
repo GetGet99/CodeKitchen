@@ -8,10 +8,22 @@ CodeKitchen is a local-first desktop application that manages orders and benches
 git worktrees) for one git repository. Only `git` is required at runtime; the app, SQLite, and all
 other dependencies ship with it.
 
-Read these before changing behavior or architecture:
+Read the document that owns the area before changing it:
 
-- `CodeKitchen Product Direction.md` — product behavior, terminology, v0 scope.
-- `high level design.md` — layers, interfaces, persistence, flows, safety rules.
+- `CodeKitchen Product Direction.md` — product behavior, terminology, order and bench states, and
+  scope. It wins when documents disagree about what the product does.
+- `high level design.md` — backend and code design: layers, interfaces, persistence, core flows,
+  git and ownership safety. It is authoritative for architecture and backend behavior.
+- `Frontend Architecture and Design System Plan.md` — design direction, component layers, and the
+  migration phases behind the frontend redesign.
+- `Frontend Architecture Implementation Spec.md` — frontend implementation contract: tokens,
+  component and page contracts, activation, accessibility, and frontend tests. It is authoritative
+  for frontend structure and visuals.
+
+The frontend documents supersede earlier frontend guidance where they differ. `high level design.md`
+§11 and this file's visual design section summarize the same system; follow the implementation spec
+for component, page, and visual detail, and update the summaries when they drift.
+`agents-doc/ui-design-system.md` is the short checklist for UI changes.
 
 Do not implement v1 features (chat, pause, order description, dependencies, recall, diff/push/PR,
 `mr`, scheduled cleanup, violation-recovery UI) unless the user asks for them.
@@ -28,9 +40,10 @@ Code is the source of truth. Document only:
 Do not document what readable code already says: file layouts, class names, default values, or
 step-by-step flows. When something is removed, remove every mention of it. No revision residue.
 
-`AGENTS.md` holds rules. Add `agents-doc/*.md` only for area detail that neither this file nor
-`high level design.md` covers. Keep both under 150 characters per line and run
-`scripts/validate-markdown-lines.sh` after editing either.
+`AGENTS.md` holds rules. Area detail lives in the project documents above or in `agents-doc/*.md`;
+add an `agents-doc` file only when neither this file nor those documents covers the area. Keep
+markdown lines under 150 characters outside ASCII diagrams and run
+`scripts/validate-markdown-lines.sh` on the files you edited.
 
 ## Tech stack
 
@@ -130,6 +143,9 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 
 ## Frontend rules
 
+`Frontend Architecture Implementation Spec.md` defines component, page, activation, and test
+contracts. These rules are the non-negotiable subset:
+
 - Load `.agents/skills/quickmarkup/SKILL.md` before writing or editing QuickMarkup.
 - QuickMarkup UI edits are rarely applied reliably by Hot Reload; restart the app after changes.
 - For FE compile verification, the desktop build above is authoritative. Hot Reload often misses
@@ -153,6 +169,8 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 
 ## Visual design: Fluent first
 
+The frontend documents define the tokens and component boundaries; these invariants apply everywhere:
+
 - Use native WinUI/Uno controls and their default styles.
 - Use theme resources for colors, brushes, spacing, and typography. No hex colors, custom brushes,
   or hardcoded sizes when a theme resource exists.
@@ -161,8 +179,9 @@ dotnet publish CodeKitchen.FE/CodeKitchen.FE.csproj -c Release -f net11.0-deskto
 - Use built-in `FontIcon`/`SymbolIcon` glyphs instead of image assets for actions and status.
 - Every action needs `AutomationProperties.AutomationId`, a keyboard path, and a visible focus state.
 - Custom styling needs a reason; the independent status glyphs are the main exception.
-- Use the semantic tokens and component boundaries in `agents-doc/ui-design-system.md`; shared
-  presentation components stay domain-neutral so repeated UI behavior stays consistent.
+- Use the semantic tokens and component boundaries in the frontend documents and
+  `agents-doc/ui-design-system.md`; shared presentation components stay domain-neutral so repeated
+  UI behavior stays consistent.
 - The shell owns awaited route activation; states load data and report outcomes without navigating.
 - Show expected API failures inline, successful-action notices at the page boundary, and long work in
   `OperationFeedState` so errors stay actionable and work survives navigation.

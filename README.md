@@ -7,6 +7,8 @@ Project documents:
 
 - `CodeKitchen Product Direction.md` — product behavior, terminology, and v0 scope.
 - `high level design.md` — architecture, interfaces, persistence, and safety rules.
+- `Frontend Architecture and Design System Plan.md` — frontend design direction and migration plan.
+- `Frontend Architecture Implementation Spec.md` — frontend implementation contract.
 - `AGENTS.md` — guidance for coding agents.
 
 Requires the .NET 11 SDK and `git`. Build and run:

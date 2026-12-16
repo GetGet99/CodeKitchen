@@ -1629,6 +1629,10 @@ only local session metadata is persisted.
 
 ## 11. Frontend architecture
 
+Visual tokens, component contracts, and page specifications live in
+`Frontend Architecture Implementation Spec.md`; the design rationale and migration sequence live in
+`Frontend Architecture and Design System Plan.md`. This section covers boundaries and lifecycle.
+
 ### 11.1 Pages and ownership
 
 | UI | State model | APIs used |
@@ -2059,9 +2063,8 @@ persistence written in steps 1-5 stay for v1.
   allows it, then exits; otherwise it shows the lock error.
 - The frontend is Fluent-first: native controls and theme resources, no custom brushes or hardcoded
   sizes unless a theme resource cannot express the design.
-- Agent guardrails live in `AGENTS.md`. `agents-doc/` is added only for area detail that neither
-  that file nor this document covers; both point here and to the product direction instead of
-  duplicating them.
+- Agent guardrails live in `AGENTS.md`, which maps each project document to the area it owns.
+  `agents-doc/` is added only for area detail that no project document covers.
 
 No open question blocks v0.
 
@@ -2069,9 +2072,9 @@ No open question blocks v0.
 
 ## 18. Agent guardrails
 
-`AGENTS.md` is the entry point for coding agents. `agents-doc/` is added only for area detail that
-neither that file nor this document covers. Both point to `CodeKitchen Product Direction.md` and
-this document instead of duplicating them.
+`AGENTS.md` is the entry point for coding agents and maps each project document to the area it
+owns. `agents-doc/` is added only for area detail that no project document covers. Documents point
+at each other instead of duplicating content.
 
 Rules adopted from the UnoVibe agent contract, adapted to CodeKitchen:
 
