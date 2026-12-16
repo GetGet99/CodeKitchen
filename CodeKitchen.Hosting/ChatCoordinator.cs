@@ -264,7 +264,8 @@ public sealed partial class ChatCoordinator(
                 clock.UtcNow,
                 record.Title,
                 record.Capabilities,
-                record.Status));
+                record.Status,
+                created.Value.ConfigurationOptions));
             live.PumpTask = PumpEventsAsync(live, live.PumpCancellation.Token);
             return Result<ChatSessionSummary>.Ok(ChatSessionMapping.ToSummary(record));
         }
@@ -358,24 +359,26 @@ public sealed partial class ChatCoordinator(
         }
     }
 
-    public async Task<Result> OpenSessionAsync(string sessionId, CancellationToken ct)
+    public async Task<Result<IReadOnlyList<ChatConfigurationOption>>> OpenSessionAsync(
+        string sessionId,
+        CancellationToken ct)
     {
         var recordResult = await ReadRecordAsync(sessionId, ct);
         if (!recordResult.IsSuccess)
         {
-            return Result.Fail(recordResult.Error!);
+            return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(recordResult.Error!);
         }
 
         var record = recordResult.Value!;
         if (_sessions.TryGetValue(sessionId, out var attached)
             && attached.Record.Status is not (ChatSessionStatus.Unavailable or ChatSessionStatus.Interrupted))
         {
-            return Result.Ok();
+            return Result<IReadOnlyList<ChatConfigurationOption>>.Ok(attached.Runtime.ConfigurationOptions);
         }
 
         if (string.IsNullOrWhiteSpace(record.ExternalSessionId))
         {
-            return Result.Fail(
+            return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
                 KitchenErrorCode.ChatSessionUnavailable,
                 "This chat session has no external agent session to restore.",
                 hint: "Start a new chat session.");
@@ -389,7 +392,7 @@ public sealed partial class ChatCoordinator(
             {
                 if (attached.Record.Status is not (ChatSessionStatus.Unavailable or ChatSessionStatus.Interrupted))
                 {
-                    return Result.Ok();
+                    return Result<IReadOnlyList<ChatConfigurationOption>>.Ok(attached.Runtime.ConfigurationOptions);
                 }
 
                 await attached.DisposeAsync();
@@ -399,14 +402,14 @@ public sealed partial class ChatCoordinator(
             var workspace = await GetActiveWorkspaceAsync(record.OrderNumber, ct);
             if (!workspace.IsSuccess)
             {
-                return Result.Fail(workspace.Error!);
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(workspace.Error!);
             }
 
             var profile = await FindProfileAsync(record.AgentProfileId, ct);
             if (!profile.IsSuccess)
             {
                 await MarkUnavailableAsync(record, ct);
-                return Result.Fail(
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
                     KitchenErrorCode.AgentProfileNotFound,
                     $"Agent profile '{record.AgentProfileName}' is no longer configured.",
                     hint: "Restore the profile to reconnect this session.");
@@ -416,7 +419,7 @@ public sealed partial class ChatCoordinator(
             if (!preparation.IsSuccess)
             {
                 await MarkUnavailableAsync(record, ct);
-                return Result.Fail(preparation.Error!);
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(preparation.Error!);
             }
 
             var runtime = preparation.Value!;
@@ -424,7 +427,7 @@ public sealed partial class ChatCoordinator(
             {
                 await runtime.DisposeAsync();
                 await MarkUnavailableAsync(record, ct);
-                return Result.Fail(
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
                     KitchenErrorCode.ChatSessionUnavailable,
                     "The agent cannot restore this session.",
                     hint: "Start a new chat session. CodeKitchen does not store transcripts.");
@@ -439,7 +442,7 @@ public sealed partial class ChatCoordinator(
             {
                 await runtime.DisposeAsync();
                 await MarkUnavailableAsync(record, ct);
-                return Result.Fail(restored.Error!);
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(restored.Error!);
             }
 
             var updated = record with
@@ -456,9 +459,10 @@ public sealed partial class ChatCoordinator(
                 clock.UtcNow,
                 updated.Title,
                 updated.Capabilities,
-                updated.Status));
+                updated.Status,
+                restored.Value.ConfigurationOptions));
             live.PumpTask = PumpEventsAsync(live, live.PumpCancellation.Token);
-            return Result.Ok();
+            return Result<IReadOnlyList<ChatConfigurationOption>>.Ok(restored.Value!.ConfigurationOptions);
         }
         finally
         {
@@ -557,6 +561,62 @@ public sealed partial class ChatCoordinator(
         }
 
         return await live.Runtime.CancelTurnAsync(ct);
+    }
+
+    public async Task<Result<IReadOnlyList<ChatConfigurationOption>>> SetConfigurationOptionAsync(
+        string sessionId,
+        ChatConfigurationSetting setting,
+        CancellationToken ct)
+    {
+        if (!TryGetLiveSession(sessionId, out var live))
+        {
+            return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                KitchenErrorCode.ChatSessionUnavailable,
+                "Open this chat session before changing its configuration.");
+        }
+
+        var orderGate = GetOrderGate(live.Record.OrderNumber);
+        await orderGate.WaitAsync(ct);
+        try
+        {
+            if (!TryGetLiveSession(sessionId, out live))
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                    KitchenErrorCode.ChatSessionUnavailable,
+                    "This chat session is no longer connected.");
+            }
+
+            var workspace = await GetActiveWorkspaceAsync(live.Record.OrderNumber, ct);
+            if (!workspace.IsSuccess)
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(workspace.Error!);
+            }
+
+            if (!live.Record.Capabilities.AgentConfigurationOptions)
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                    KitchenErrorCode.ChatCapabilityUnsupported,
+                    "The agent does not support session configuration options.");
+            }
+
+            var result = await live.Runtime.SetConfigurationOptionAsync(setting, ct);
+            if (result.IsSuccess)
+            {
+                live.Publish(new ChatSessionChanged(
+                    live.Record.Id,
+                    clock.UtcNow,
+                    null,
+                    null,
+                    null,
+                    result.Value));
+            }
+
+            return result;
+        }
+        finally
+        {
+            orderGate.Release();
+        }
     }
 
     public async Task<Result> RespondToPermissionAsync(
@@ -702,7 +762,7 @@ public sealed partial class ChatCoordinator(
         };
 
     private static ChatSessionChanged StatusChanged(ChatSessionRecord record) =>
-        new(record.Id, record.UpdatedAt, null, record.Capabilities, record.Status);
+        new(record.Id, record.UpdatedAt, null, record.Capabilities, record.Status, null);
 
     private bool TryGetLiveSession(string sessionId, out LiveChatSession live) =>
         _sessions.TryGetValue(sessionId, out live!);

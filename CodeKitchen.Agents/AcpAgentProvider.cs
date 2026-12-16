@@ -157,6 +157,9 @@ public sealed class AcpAgentProvider(
 
         public ChatCapabilities Capabilities => connection.Capabilities;
 
+        public IReadOnlyList<ChatConfigurationOption> ConfigurationOptions =>
+            connection.ConfigurationOptions;
+
         public IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken ct) =>
             connection.ReadEventsAsync(ct);
 
@@ -195,6 +198,41 @@ public sealed class AcpAgentProvider(
                 return Result.Fail(
                     KitchenErrorCode.ChatSessionUnavailable,
                     "The agent could not cancel the current turn.");
+            }
+        }
+
+        public async Task<Result<IReadOnlyList<ChatConfigurationOption>>> SetConfigurationOptionAsync(
+            ChatConfigurationSetting setting,
+            CancellationToken ct)
+        {
+            if (!Capabilities.AgentConfigurationOptions)
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                    KitchenErrorCode.ChatCapabilityUnsupported,
+                    "The agent does not support session configuration options.");
+            }
+
+            try
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Ok(
+                    await connection.SetConfigurationOptionAsync(ExternalSessionId, setting, ct));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (AcpProtocolException)
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                    KitchenErrorCode.ChatSessionUnavailable,
+                    "The agent could not change this session option.",
+                    hint: "Refresh the session options and try again.");
+            }
+            catch (Exception)
+            {
+                return Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                    KitchenErrorCode.ChatSessionUnavailable,
+                    "The agent connection was interrupted while changing this option.");
             }
         }
 
@@ -252,6 +290,8 @@ public sealed class AcpAgentProvider(
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
         private const int MaxTextLength = 16 * 1024;
         private const int MaxPendingPermissions = 64;
+        private const int MaxConfigurationOptions = 32;
+        private const int MaxConfigurationValues = 128;
         private readonly IPersistentProcess _process;
         private readonly Channel<ChatEvent> _events = Channel.CreateBounded<ChatEvent>(
             new BoundedChannelOptions(256)
@@ -268,6 +308,7 @@ public sealed class AcpAgentProvider(
         private readonly CancellationTokenSource _readerCancellation = new();
         private readonly Task _readerTask;
         private long _nextId;
+        private IReadOnlyList<ChatConfigurationOption> _configurationOptions = [];
         private Exception? _readerError;
         private bool _disposed;
 
@@ -289,6 +330,9 @@ public sealed class AcpAgentProvider(
         public string ProfileId { get; }
 
         public IReadOnlyList<string> AuthenticationMethods { get; }
+
+        public IReadOnlyList<ChatConfigurationOption> ConfigurationOptions =>
+            Volatile.Read(ref _configurationOptions);
 
         public string AuthenticationHint => AuthenticationMethods.Count == 0
             ? "Authenticate with the installed agent, then retry."
@@ -401,7 +445,7 @@ public sealed class AcpAgentProvider(
                 false,
                 true,
                 false,
-                false,
+                HasCapability(session, "options"),
                 false,
                 false,
                 false);
@@ -436,6 +480,7 @@ public sealed class AcpAgentProvider(
                 ["cwd"] = workingDirectory,
                 ["mcpServers"] = new JsonArray()
             }, ct);
+            SetConfigurationOptions(ReadConfigurationOptions(result));
             return result.GetProperty("sessionId").GetString()
                 ?? throw new AcpProtocolException("The agent returned an invalid session id.");
         }
@@ -462,8 +507,34 @@ public sealed class AcpAgentProvider(
                 ["cwd"] = workingDirectory,
                 ["mcpServers"] = new JsonArray()
             };
-            await RequestAsync(replayHistory ? "session/load" : "session/resume", parameters, ct);
+            var result = await RequestAsync(replayHistory ? "session/load" : "session/resume", parameters, ct);
+            SetConfigurationOptions(ReadConfigurationOptions(result));
         }
+
+        public async Task<IReadOnlyList<ChatConfigurationOption>> SetConfigurationOptionAsync(
+            string sessionId,
+            ChatConfigurationSetting setting,
+            CancellationToken ct)
+        {
+            var current = ConfigurationOptions.FirstOrDefault(option => option.Id == setting.Id);
+            if (current is null || !current.Values.Any(value => value.Value == setting.Value))
+            {
+                throw new AcpProtocolException("The configuration option or value is no longer available.");
+            }
+
+            var response = await RequestAsync("session/set_config_option", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["configId"] = setting.Id,
+                ["value"] = setting.Value
+            }, ct);
+            var options = ReadConfigurationOptions(response);
+            SetConfigurationOptions(options);
+            return options;
+        }
+
+        private void SetConfigurationOptions(IReadOnlyList<ChatConfigurationOption> options) =>
+            Volatile.Write(ref _configurationOptions, options);
 
         public async Task StartPromptAsync(string sessionId, string text, CancellationToken ct)
         {
@@ -845,7 +916,9 @@ public sealed class AcpAgentProvider(
                         at,
                         ReadString(update, "title"),
                         null,
+                        null,
                         null),
+                    "config_option_update" => MapConfigurationOptionUpdate(localSessionId, at, update),
                     _ => null
                 };
             }
@@ -857,6 +930,18 @@ public sealed class AcpAgentProvider(
             {
                 return null;
             }
+        }
+
+        private ChatSessionChanged MapConfigurationOptionUpdate(
+            string sessionId,
+            DateTimeOffset at,
+            JsonElement update)
+        {
+            var options = update.TryGetProperty("configOptions", out var configOptions)
+                ? ParseConfigurationOptions(configOptions)
+                : [];
+            SetConfigurationOptions(options);
+            return new ChatSessionChanged(sessionId, at, null, null, null, options);
         }
 
         private ChatEvent? MapMessage(
@@ -911,11 +996,30 @@ public sealed class AcpAgentProvider(
                 sessionId,
                 at,
                 callId,
-                Bound(ReadString(update, "title") ?? "Agent activity"),
-                content,
+                ReadToolKind(update),
+                ReadOptionalBoundedString(update, "name"),
+                ReadOptionalBoundedString(update, "title"),
+                null,
                 status,
                 content);
         }
+
+        private static ChatToolKind? ReadToolKind(JsonElement update) =>
+            ReadString(update, "kind") switch
+            {
+                "read" => ChatToolKind.Read,
+                "edit" => ChatToolKind.Edit,
+                "delete" => ChatToolKind.Delete,
+                "move" => ChatToolKind.Move,
+                "search" => ChatToolKind.Search,
+                "execute" => ChatToolKind.Execute,
+                "think" => ChatToolKind.Think,
+                "fetch" => ChatToolKind.Fetch,
+                "switch_mode" => ChatToolKind.SwitchMode,
+                "other" => ChatToolKind.Other,
+                null => null,
+                _ => ChatToolKind.Other
+            };
 
         private static string? ReadToolContent(JsonElement update)
         {
@@ -960,6 +1064,122 @@ public sealed class AcpAgentProvider(
         private static string? ReadString(JsonElement element, string property) =>
             element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
                 ? value.GetString()
+                : null;
+
+        private static IReadOnlyList<ChatConfigurationOption> ReadConfigurationOptions(JsonElement response)
+        {
+            if (!response.TryGetProperty("configOptions", out var options)
+                || options.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            return ParseConfigurationOptions(options);
+        }
+
+        private static IReadOnlyList<ChatConfigurationOption> ParseConfigurationOptions(JsonElement options)
+        {
+            if (options.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var result = new List<ChatConfigurationOption>();
+            var optionIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var option in options.EnumerateArray().Take(MaxConfigurationOptions))
+            {
+                if (option.ValueKind != JsonValueKind.Object
+                    || ReadString(option, "type") != "select"
+                    || ReadString(option, "id") is not { Length: > 0 } id
+                    || ReadString(option, "name") is not { Length: > 0 } name
+                    || ReadString(option, "currentValue") is not { } currentValue
+                    || id.Length > MaxTextLength
+                    || currentValue.Length > MaxTextLength
+                    || !optionIds.Add(id)
+                    || !option.TryGetProperty("options", out var values)
+                    || values.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var parsedValues = new List<ChatConfigurationValue>();
+                var valueIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var value in values.EnumerateArray().Take(MaxConfigurationValues))
+                {
+                    if (value.ValueKind == JsonValueKind.Object
+                        && value.TryGetProperty("options", out var groupedValues)
+                        && groupedValues.ValueKind == JsonValueKind.Array)
+                    {
+                        var group = ReadString(value, "name");
+                        AddConfigurationValues(parsedValues, valueIds, groupedValues, group);
+                    }
+                    else
+                    {
+                        AddConfigurationValue(parsedValues, valueIds, value, null);
+                    }
+                }
+
+                if (parsedValues.Count == 0 || parsedValues.All(value => value.Value != currentValue))
+                {
+                    continue;
+                }
+
+                result.Add(new ChatConfigurationOption(
+                    id,
+                    Bound(name),
+                    ReadBoundedString(option, "description"),
+                    ReadBoundedString(option, "category"),
+                    currentValue,
+                    parsedValues));
+            }
+
+            return result;
+        }
+
+        private static void AddConfigurationValues(
+            List<ChatConfigurationValue> values,
+            HashSet<string> valueIds,
+            JsonElement rawValues,
+            string? group)
+        {
+            foreach (var rawValue in rawValues.EnumerateArray().Take(MaxConfigurationValues - values.Count))
+            {
+                AddConfigurationValue(values, valueIds, rawValue, group);
+            }
+        }
+
+        private static void AddConfigurationValue(
+            List<ChatConfigurationValue> values,
+            HashSet<string> valueIds,
+            JsonElement rawValue,
+            string? group)
+        {
+            if (rawValue.ValueKind != JsonValueKind.Object
+                || values.Count >= MaxConfigurationValues
+                || ReadString(rawValue, "value") is not { } value
+                || ReadString(rawValue, "name") is not { Length: > 0 } name)
+            {
+                return;
+            }
+
+            if (value.Length > MaxTextLength || !valueIds.Add(value))
+            {
+                return;
+            }
+
+            values.Add(new ChatConfigurationValue(
+                value,
+                Bound(name),
+                ReadBoundedString(rawValue, "description"),
+                group is null ? null : Bound(group)));
+        }
+
+        private static string? ReadBoundedString(JsonElement element, string property) =>
+            ReadString(element, property) is { } value ? Bound(value) : null;
+
+        private static string? ReadOptionalBoundedString(JsonElement element, string property) =>
+            ReadString(element, property) is { } value && !string.IsNullOrWhiteSpace(value)
+                ? Bound(value)
                 : null;
 
         private static string Bound(string value) =>

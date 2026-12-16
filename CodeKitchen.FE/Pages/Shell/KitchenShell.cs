@@ -40,15 +40,15 @@ namespace CodeKitchen.FE.Pages;
                 <RowDefinition Height=Auto />
             </>>
                 <ScrollViewer Grid.Row=0 Padding=`KitchenMetrics.PageInsets`
-                              Visibility=`Vis(Shell.CurrentPage != KitchenPage.Order)` VerticalScrollMode=Auto
+                              Visibility=`Vis(Shell.CurrentPage != KitchenPage.ChatSession)` VerticalScrollMode=Auto
                               VerticalScrollBarVisibility=Auto HorizontalScrollMode=Disabled
                               HorizontalScrollBarVisibility=Disabled>
                     scrollContentHost = <ContentControl HorizontalContentAlignment=Stretch />
                 </ScrollViewer>
                 <Border Grid.Row=0 Padding=`KitchenMetrics.PageInsets`
-                        Visibility=`Vis(Shell.CurrentPage == KitchenPage.Order)`>
-                    orderContentHost = <ContentControl HorizontalContentAlignment=Stretch
-                                                       VerticalContentAlignment=Stretch />
+                        Visibility=`Vis(Shell.CurrentPage == KitchenPage.ChatSession)`>
+                    chatContentHost = <ContentControl HorizontalContentAlignment=Stretch
+                                                      VerticalContentAlignment=Stretch />
                 </Border>
                 <Border Grid.Row=1 Visibility=`Vis(feed.IsRunning)` Background=`theme.AttentionSurface.Value`
                         CornerRadius=`KitchenMetrics.InformationCornerRadius` Padding=`KitchenMetrics.CardInsets`
@@ -139,12 +139,15 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
     public async Task ActivateCurrentPageAsync() =>
-        await NavigateAsync(Shell.CurrentPage, Shell.SelectedOrderNumber);
+        await NavigateAsync(Shell.CurrentPage, Shell.SelectedOrderNumber, Shell.SelectedChatSessionId);
 
     private async Task NavigateFromPageAsync(KitchenRouteRequest request) =>
-        await NavigateAsync(request.Page, request.OrderNumber);
+        await NavigateAsync(request.Page, request.OrderNumber, request.ChatSessionId);
 
-    private async Task NavigateAsync(KitchenPage page, long? orderNumber)
+    private Task NavigateAsync(KitchenPage page, long? orderNumber) =>
+        NavigateAsync(page, orderNumber, null);
+
+    private async Task NavigateAsync(KitchenPage page, long? orderNumber, string? chatSessionId)
     {
         CancellationTokenSource activation;
         lock (_activationLock)
@@ -168,13 +171,16 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
                 return;
             }
 
-            Shell.SetRoute(page, page == KitchenPage.Order ? orderNumber : null);
+            Shell.SetRoute(
+                page,
+                page is KitchenPage.Order or KitchenPage.ChatSession ? orderNumber : null,
+                page == KitchenPage.ChatSession ? chatSessionId : null);
             DisposeActivePage();
             _activePage = CreatePage(page);
             AttachActivePage();
             var pageContent = _activePage.MarkupNode;
-            scrollContentHost.Content = _activePage is OrderPage ? null : pageContent;
-            orderContentHost.Content = _activePage is OrderPage ? pageContent : null;
+            scrollContentHost.Content = _activePage is ChatSessionPage ? null : pageContent;
+            chatContentHost.Content = _activePage is ChatSessionPage ? pageContent : null;
             SelectNavigationItem(page);
             try
             {
@@ -210,6 +216,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     {
         KitchenPage.Setup => new KitchenSetupPage(setupState, toasts),
         KitchenPage.Order => new OrderPage(orderState, orderChatState, Shell, dialogs, toasts),
+        KitchenPage.ChatSession => new ChatSessionPage(orderState, orderChatState, Shell),
         KitchenPage.Benches => new BenchesPage(benchesState, dialogs, toasts),
         KitchenPage.Logbook => new LogbookPage(logbookState),
         KitchenPage.Settings => new SettingsPage(settingsState, dialogs, toasts),
@@ -221,6 +228,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     {
         KitchenSetupPage setupPage => setupPage.ActivateAsync(ct),
         OrderPage orderPage => orderPage.ActivateAsync(ct),
+        ChatSessionPage chatSessionPage => chatSessionPage.ActivateAsync(ct),
         BenchesPage benchesPage => benchesPage.ActivateAsync(ct),
         LogbookPage logbookPage => logbookPage.ActivateAsync(ct),
         SettingsPage settingsPage => settingsPage.ActivateAsync(ct),
@@ -232,6 +240,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     {
         KitchenPage.Board => boardState.SetupRequired,
         KitchenPage.Order => orderState.SetupRequired,
+        KitchenPage.ChatSession => orderState.SetupRequired,
         KitchenPage.Benches => benchesState.SetupRequired,
         KitchenPage.Logbook => logbookState.SetupRequired,
         _ => false
@@ -289,6 +298,9 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
             case OrderPage page:
                 page.NavigationRequested -= NavigateFromPageAsync;
                 break;
+            case ChatSessionPage page:
+                page.NavigationRequested -= NavigateFromPageAsync;
+                break;
             case BenchesPage page:
                 page.NavigationRequested -= NavigateFromPageAsync;
                 break;
@@ -312,6 +324,9 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
                 page.NavigationRequested += NavigateFromPageAsync;
                 break;
             case OrderPage page:
+                page.NavigationRequested += NavigateFromPageAsync;
+                break;
+            case ChatSessionPage page:
                 page.NavigationRequested += NavigateFromPageAsync;
                 break;
             case BenchesPage page:

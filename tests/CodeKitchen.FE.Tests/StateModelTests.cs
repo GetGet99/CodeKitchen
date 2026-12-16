@@ -63,6 +63,12 @@ public sealed class FakeChatApi : IChatApi
 
     public List<string> OpenedSessions { get; } = [];
 
+    public IReadOnlyList<ChatConfigurationOption> ConfigurationOptions { get; set; } = [];
+
+    public List<(string SessionId, ChatConfigurationSetting Setting)> ConfigurationChanges { get; } = [];
+
+    public Func<ChatConfigurationSetting, IReadOnlyList<ChatConfigurationOption>>? ConfigurationOptionHandler { get; set; }
+
     public ChatSessionPreparation Preparation { get; set; } = new(
         "preparation-1",
         new ChatCapabilities(true, true, true, true, false, false, true, false, false, false, false, false),
@@ -130,10 +136,12 @@ public sealed class FakeChatApi : IChatApi
         }
     }
 
-    public Task<Result> OpenSessionAsync(string sessionId, CancellationToken ct)
+    public Task<Result<IReadOnlyList<ChatConfigurationOption>>> OpenSessionAsync(
+        string sessionId,
+        CancellationToken ct)
     {
         OpenedSessions.Add(sessionId);
-        return Task.FromResult(Result.Ok());
+        return Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(ConfigurationOptions));
     }
 
     public Task<Result> SendPromptAsync(ChatPromptRequest request, CancellationToken ct)
@@ -144,6 +152,16 @@ public sealed class FakeChatApi : IChatApi
 
     public Task<Result> CancelTurnAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult(Result.Ok());
+
+    public Task<Result<IReadOnlyList<ChatConfigurationOption>>> SetConfigurationOptionAsync(
+        string sessionId,
+        ChatConfigurationSetting setting,
+        CancellationToken ct)
+    {
+        ConfigurationChanges.Add((sessionId, setting));
+        return Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(
+            ConfigurationOptionHandler?.Invoke(setting) ?? ConfigurationOptions));
+    }
 
     public Task<Result> RespondToPermissionAsync(
         string sessionId,
@@ -759,6 +777,40 @@ public sealed class OrderChatStateTests
     }
 
     [Fact]
+    public void TranscriptMergesPartialToolUpdatesAndKeepsContentOnce()
+    {
+        var transcript = new ChatTranscript();
+        var at = DateTimeOffset.UtcNow;
+        transcript.UpsertTool(new ChatToolActivity(
+            "session-1",
+            at,
+            "tool-1",
+            ChatToolKind.Read,
+            "read_file",
+            "Reading project files",
+            null,
+            ChatToolStatus.Started,
+            "src/Main.cs"));
+        transcript.UpsertTool(new ChatToolActivity(
+            "session-1",
+            at.AddSeconds(1),
+            "tool-1",
+            null,
+            null,
+            null,
+            null,
+            ChatToolStatus.Completed,
+            null));
+
+        var item = Assert.Single(transcript.Messages);
+        Assert.Equal("src/Main.cs", item.Text);
+        Assert.Equal(ChatToolKind.Read, item.Tool!.Kind);
+        Assert.Equal("read_file", item.Tool.ToolName);
+        Assert.Equal("Reading project files", item.Tool.Title);
+        Assert.Equal(ChatToolStatus.Completed, item.Tool.Status);
+    }
+
+    [Fact]
     public void MarkdownParserRecognizesCommonStreamingChatFormatting()
     {
         var blocks = ChatMarkdownParser.Parse(
@@ -810,6 +862,55 @@ public sealed class OrderChatStateTests
 
         Assert.True(api.SessionSubscriptionTokens["session-1"].IsCancellationRequested);
         Assert.False(api.SessionSubscriptionTokens["session-2"].IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task OpeningAndChangingConfigurationOptionsUpdatesTheSelectedSession()
+    {
+        var options = new[]
+        {
+            new ChatConfigurationOption(
+                "model",
+                "Model",
+                null,
+                "model",
+                "model-1",
+                [
+                    new ChatConfigurationValue("model-1", "Model 1", null, null),
+                    new ChatConfigurationValue("model-2", "Model 2", null, null)
+                ])
+        };
+        var capabilities = new ChatCapabilities(
+            true, true, true, true, false, false, true, false, true, false, false, false);
+        var session = FakeChatApi.CreateSummary(
+            "configured-session",
+            42,
+            capabilities: capabilities);
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([session])),
+            GetSessionHandler = (_, _) => Task.FromResult(Result<ChatSessionSummary>.Ok(session)),
+            ConfigurationOptions = options,
+            ConfigurationOptionHandler = setting =>
+                [options[0] with { CurrentValue = setting.Value }]
+        };
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+
+        await state.SelectSessionAsync(session.Id, CancellationToken.None);
+
+        Assert.Equal("model-1", Assert.Single(state.ConfigurationOptions).CurrentValue);
+        await state.SetConfigurationOptionAsync("model", "model-2", CancellationToken.None);
+
+        var changed = Assert.Single(api.ConfigurationChanges);
+        Assert.Equal(session.Id, changed.SessionId);
+        Assert.Equal(new ChatConfigurationSetting("model", "model-2"), changed.Setting);
+        Assert.Equal("model-2", Assert.Single(state.ConfigurationOptions).CurrentValue);
     }
 
     [Fact]

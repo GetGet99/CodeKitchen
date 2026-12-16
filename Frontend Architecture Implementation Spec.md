@@ -264,11 +264,27 @@ Use `KitchenMetrics` for repeated measurements and keep simple one-use layout in
 
 - Show order number/status/bench as a compact summary, followed by title, branch/base metadata, and
   available actions.
+- Keep session management and the order's session list here; opening a session navigates to its own
+  chat-session route.
 - Load using the currently selected order number each time the route activates.
 - If the selected order changes while the page is alive, cancel or supersede the previous query and
   display only the selected order's result.
 - On a missing order, show an error/empty state and a route back to the board; never present old
   order data as current.
+
+### Chat session
+
+- Address the route by both order number and session id. Load the order and session on every route
+  activation; show an inline unavailable state if either no longer exists.
+- Keep the transcript on a full-width page with a persistent full-width composer. Align user
+  messages right with accent treatment and agent messages left on the information surface.
+- Present turn stages as compact dividers and tool activity as collapsible items, distinct from
+  message bubbles. Activities without summary or output are plain rows. Show each advertised tool
+  kind, its title and name when available, and fall back from title to tool name to a kind-specific
+  label. Keep kind and status on one line, use neutral and caution progress rings for pending and
+  running tool calls, and left-align expanded details across the available width.
+- Render generic configuration selectors only when the active agent advertises the capability and
+  supplies supported options.
 
 ### Benches
 

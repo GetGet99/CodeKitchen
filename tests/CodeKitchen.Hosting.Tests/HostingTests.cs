@@ -465,6 +465,61 @@ public sealed class ChatCoordinatorTests : HostingTestBase
         }
     }
 
+    [Fact]
+    public async Task OpensAndChangesAdvertisedSessionConfigurationOptions()
+    {
+        var kitchenSession = await OpenAndSetupAsync();
+        var activeOrder = await CreateAndStartAsync(kitchenSession, "Configurable chat");
+        var factory = new SqliteUnitOfWorkFactory(PathLayout.KitchenDatabasePath(1));
+        var agentSession = new FakeAgentSession
+        {
+            Capabilities = new ChatCapabilities(
+                true, true, true, true, false, false, true, false, true, false, false, false),
+            ConfigurationOptions =
+            [
+                new ChatConfigurationOption(
+                    "model",
+                    "Model",
+                    null,
+                    "model",
+                    "model-1",
+                    [
+                        new ChatConfigurationValue("model-1", "Model 1", null, null),
+                        new ChatConfigurationValue("model-2", "Model 2", null, null)
+                    ])
+            ]
+        };
+        await using var coordinator = new ChatCoordinator(
+            factory,
+            new FakeAgentProfilesApi(),
+            new FakeAgentProvider(agentSession),
+            new SystemClock(),
+            new FileSystem(),
+            new ChatSessionQueries(factory),
+            NullLogger<ChatCoordinator>.Instance);
+        var preparation = await coordinator.PrepareSessionAsync(
+            new CreateChatSessionRequest(activeOrder.Number, "profile-1"),
+            CancellationToken.None);
+        var created = await coordinator.CreateSessionAsync(
+            preparation.Value!.PreparationId,
+            acceptRestoreWarning: false,
+            CancellationToken.None);
+        Assert.True(created.IsSuccess, created.Error?.Message);
+
+        var opened = await coordinator.OpenSessionAsync(created.Value!.Id, CancellationToken.None);
+        Assert.Equal("model-1", Assert.Single(opened.Value!).CurrentValue);
+        var changed = await coordinator.SetConfigurationOptionAsync(
+            created.Value.Id,
+            new ChatConfigurationSetting("model", "model-2"),
+            CancellationToken.None);
+
+        Assert.True(changed.IsSuccess, changed.Error?.Message);
+        Assert.Equal("model-2", Assert.Single(changed.Value!).CurrentValue);
+        Assert.Equal(
+            new ChatConfigurationSetting("model", "model-2"),
+            Assert.Single(agentSession.ConfigurationChanges));
+    }
+
     private sealed class FakeAgentProfilesApi : IAgentProfilesApi
     {
         private static AgentProfile Profile { get; } =
@@ -500,8 +555,7 @@ public sealed class ChatCoordinatorTests : HostingTestBase
 
         public int DisposeCalls { get; private set; }
 
-        public ChatCapabilities Capabilities { get; } =
-            new(true, true, true, true, false, false, false, false, false, false, false, false);
+        public ChatCapabilities Capabilities => session.Capabilities;
 
         public IReadOnlyList<string> AuthenticationMethods => [];
 
@@ -533,8 +587,12 @@ public sealed class ChatCoordinatorTests : HostingTestBase
 
         public string ExternalSessionId => "external-session";
 
-        public ChatCapabilities Capabilities { get; } =
+        public ChatCapabilities Capabilities { get; set; } =
             new(true, true, true, true, false, false, false, false, false, false, false, false);
+
+        public IReadOnlyList<ChatConfigurationOption> ConfigurationOptions { get; set; } = [];
+
+        public List<ChatConfigurationSetting> ConfigurationChanges { get; } = [];
 
         public bool CloseCalled { get; private set; }
 
@@ -558,6 +616,17 @@ public sealed class ChatCoordinatorTests : HostingTestBase
 
         public Task<Result> CancelTurnAsync(CancellationToken ct) =>
             Task.FromResult(Result.Ok());
+
+        public Task<Result<IReadOnlyList<ChatConfigurationOption>>> SetConfigurationOptionAsync(
+            ChatConfigurationSetting setting,
+            CancellationToken ct)
+        {
+            ConfigurationChanges.Add(setting);
+            ConfigurationOptions = ConfigurationOptions
+                .Select(option => option.Id == setting.Id ? option with { CurrentValue = setting.Value } : option)
+                .ToArray();
+            return Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(ConfigurationOptions));
+        }
 
         public Task<Result> RespondToPermissionAsync(string requestId, string optionId, CancellationToken ct) =>
             Task.FromResult(Result.Ok());

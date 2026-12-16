@@ -1668,7 +1668,7 @@ Visual tokens, component contracts, and page specifications live in
 | --- | --- | --- |
 | Kitchen picker | `KitchenPickerState` | recent kitchens and folder opening |
 | Kitchen setup | `KitchenSetupState` | `IKitchenSetupApi`, `IGitRefsApi` |
-| Shell navigation | `KitchenShellState` | route and selected-order state |
+| Shell navigation | `KitchenShellState` | route, selected order, and chat-session state |
 | Order board | `OrderBoardState` | `IOrderBoardApi`, `IOrderApi` |
 | Order details | `OrderDetailsState` | `IOrderApi` |
 | Benches | `BenchesState` | `IBenchApi` |
@@ -1677,7 +1677,7 @@ Visual tokens, component contracts, and page specifications live in
 | Operation feed | `OperationFeedState` | `IKitchenEvents`, `IOperationApi` |
 
 Pages do not call each other's state models. Feature states own API-backed data and commands;
-`KitchenShellState` owns the active route and selected order number.
+`KitchenShellState` owns the active route, selected order number, and selected chat-session id.
 
 ### 11.2 Composition, shell, and page lifetime
 
@@ -1688,9 +1688,9 @@ and are recreated when the kitchen changes.
 
 A page raises a typed navigation request. The shell serializes route transitions, cancels a
 superseded activation, updates route state, selects the view, and awaits its `ActivateAsync`. The
-order page reads the selected order number on every activation. `OrderDetailsState` uses a request
-generation to prevent stale results from replacing a newer selection. Pages and states do not
-navigate directly.
+order and chat-session pages read their selected order and session on every activation.
+`OrderDetailsState` uses a request generation to prevent stale results from replacing a newer
+selection. Pages and states do not navigate directly.
 
 Dependencies are passed through explicit QuickMarkup constructors. Feature components receive only
 typed data and callbacks. The window-bound dialog helper is passed to pages that show dialogs; no

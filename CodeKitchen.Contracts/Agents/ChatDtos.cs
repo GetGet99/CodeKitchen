@@ -47,6 +47,22 @@ public sealed record ChatSessionPreparation(
     ChatCapabilities Capabilities,
     string? RestoreWarning);
 
+public sealed record ChatConfigurationOption(
+    string Id,
+    string Name,
+    string? Description,
+    string? Category,
+    string CurrentValue,
+    IReadOnlyList<ChatConfigurationValue> Values);
+
+public sealed record ChatConfigurationValue(
+    string Value,
+    string Name,
+    string? Description,
+    string? Group);
+
+public sealed record ChatConfigurationSetting(string Id, string Value);
+
 public abstract record ChatEvent(string SessionId, DateTimeOffset At);
 
 public sealed record ChatMessageChunk(
@@ -67,10 +83,26 @@ public sealed record ChatToolActivity(
     string SessionId,
     DateTimeOffset At,
     string ToolCallId,
-    string Title,
+    ChatToolKind? Kind,
+    string? ToolName,
+    string? Title,
     string? Summary,
     ChatToolStatus Status,
     string? DisplayContent) : ChatEvent(SessionId, At);
+
+public enum ChatToolKind
+{
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    SwitchMode,
+    Other
+}
 
 public enum ChatToolStatus
 {
@@ -122,7 +154,8 @@ public sealed record ChatSessionChanged(
     DateTimeOffset At,
     string? Title,
     ChatCapabilities? Capabilities,
-    ChatSessionStatus? Status) : ChatEvent(SessionId, At);
+    ChatSessionStatus? Status,
+    IReadOnlyList<ChatConfigurationOption>? ConfigurationOptions) : ChatEvent(SessionId, At);
 
 public sealed record ChatOrderStatusChanged(long OrderNumber, DateTimeOffset At) : ChatEvent(string.Empty, At);
 

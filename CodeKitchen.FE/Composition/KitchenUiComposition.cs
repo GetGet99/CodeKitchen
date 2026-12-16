@@ -196,7 +196,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
                 {
                     case OrderChanged changed:
                         await board.LoadAsync(ct);
-                        if (_shell.CurrentPage == KitchenPage.Order
+                        if (_shell.CurrentPage is KitchenPage.Order or KitchenPage.ChatSession
                             && _shell.SelectedOrderNumber == changed.OrderNumber)
                         {
                             await orderDetails.LoadAsync(changed.OrderNumber, ct);
@@ -245,7 +245,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             await foreach (var update in chat.SubscribeOrderStatusAsync(ct))
             {
                 await board.RefreshChatStatusAsync(update.OrderNumber, ct);
-                if (_shell.CurrentPage == KitchenPage.Order
+                if (_shell.CurrentPage is KitchenPage.Order or KitchenPage.ChatSession
                     && _shell.SelectedOrderNumber == update.OrderNumber)
                 {
                     await orderChat.RefreshSessionsAsync(update.OrderNumber, ct);

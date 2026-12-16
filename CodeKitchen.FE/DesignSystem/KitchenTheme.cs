@@ -13,6 +13,7 @@ public sealed class KitchenTheme
 
     public Reference<Brush?> PrimaryText => _brushes.PrimaryTextProp;
     public Reference<Brush?> SecondaryText => _brushes.SecondaryTextProp;
+    public Reference<Brush?> Accent => _brushes.AccentProp;
     public Reference<Brush?> Divider => _brushes.DividerStrokeProp;
     public Reference<Brush?> InformationSurface => _brushes.CardBackgroundProp;
     public Reference<Brush?> Success => _brushes.SystemSuccessProp;

@@ -23,6 +23,7 @@ public sealed class AcpAgentProviderTests
         Assert.True(preparation.Value!.Capabilities.SessionHistoryReplay);
         Assert.True(preparation.Value.Capabilities.SessionResume);
         Assert.False(preparation.Value.Capabilities.ImagePromptParts);
+        Assert.False(preparation.Value.Capabilities.AgentConfigurationOptions);
 
         var created = await preparation.Value.CreateSessionAsync("/bench/01", CancellationToken.None);
         Assert.True(created.IsSuccess, created.Error?.Message);
@@ -51,6 +52,87 @@ public sealed class AcpAgentProviderTests
 
         await session.DisposeAsync();
         Assert.True(process.IsDisposed);
+    }
+
+    [Fact]
+    public async Task AdvertisedConfigurationOptionsCanBeReadAndChanged()
+    {
+        var processRunner = new FakePersistentProcessRunner(supportConfigOptions: true);
+        var provider = new AcpAgentProvider(processRunner, NullLogger<AcpAgentProvider>.Instance);
+        var preparation = await provider.PrepareAsync(Profile, "/bench/01", CancellationToken.None);
+
+        Assert.True(preparation.IsSuccess, preparation.Error?.Message);
+        Assert.True(preparation.Value!.Capabilities.AgentConfigurationOptions);
+
+        var created = await preparation.Value.CreateSessionAsync("/bench/01", CancellationToken.None);
+        var session = created.Value!;
+        var option = Assert.Single(session.ConfigurationOptions);
+        Assert.Equal("model", option.Id);
+        Assert.Equal("model-1", option.CurrentValue);
+        Assert.Equal(["model-1", "model-2"], option.Values.Select(value => value.Value));
+
+        var changed = await session.SetConfigurationOptionAsync(
+            new ChatConfigurationSetting("model", "model-2"),
+            CancellationToken.None);
+
+        Assert.True(changed.IsSuccess, changed.Error?.Message);
+        Assert.Equal("model-2", Assert.Single(changed.Value!).CurrentValue);
+        var process = Assert.IsType<FakePersistentProcess>(processRunner.Process);
+        Assert.Contains("session/set_config_option", process.Methods);
+        Assert.Contains(process.WrittenLines, line =>
+            line.Contains("\"configId\":\"model\"", StringComparison.Ordinal)
+            && line.Contains("\"value\":\"model-2\"", StringComparison.Ordinal));
+        await session.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("read", ChatToolKind.Read)]
+    [InlineData("edit", ChatToolKind.Edit)]
+    [InlineData("delete", ChatToolKind.Delete)]
+    [InlineData("move", ChatToolKind.Move)]
+    [InlineData("search", ChatToolKind.Search)]
+    [InlineData("execute", ChatToolKind.Execute)]
+    [InlineData("think", ChatToolKind.Think)]
+    [InlineData("fetch", ChatToolKind.Fetch)]
+    [InlineData("switch_mode", ChatToolKind.SwitchMode)]
+    [InlineData("other", ChatToolKind.Other)]
+    [InlineData("future_kind", ChatToolKind.Other)]
+    public async Task ToolCallUpdatesMapKindAndPreserveTitleAndName(
+        string rawKind,
+        ChatToolKind expectedKind)
+    {
+        var processRunner = new FakePersistentProcessRunner
+        {
+            ToolKindOnPrompt = rawKind
+        };
+        var provider = new AcpAgentProvider(processRunner, NullLogger<AcpAgentProvider>.Instance);
+        var preparation = await provider.PrepareAsync(Profile, "/bench/01", CancellationToken.None);
+        var created = await preparation.Value!.CreateSessionAsync("/bench/01", CancellationToken.None);
+        var session = created.Value!;
+
+        Assert.True((await session.PromptAsync("Inspect the project", CancellationToken.None)).IsSuccess);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var events = session.ReadEventsAsync(cancellation.Token).GetAsyncEnumerator();
+
+        Assert.True(await events.MoveNextAsync());
+        var started = Assert.IsType<ChatToolActivity>(events.Current);
+        Assert.Equal(expectedKind, started.Kind);
+        Assert.Equal("read_file", started.ToolName);
+        Assert.Equal("Reading project files", started.Title);
+        Assert.Equal(ChatToolStatus.Started, started.Status);
+
+        Assert.True(await events.MoveNextAsync());
+        var running = Assert.IsType<ChatToolActivity>(events.Current);
+        Assert.Null(running.Kind);
+        Assert.Null(running.ToolName);
+        Assert.Null(running.Title);
+        Assert.Equal(ChatToolStatus.Updated, running.Status);
+
+        Assert.True(await events.MoveNextAsync());
+        var completed = Assert.IsType<ChatToolActivity>(events.Current);
+        Assert.Equal(ChatToolStatus.Completed, completed.Status);
+
+        await session.DisposeAsync();
     }
 
     [Fact]
@@ -186,11 +268,14 @@ public sealed class AcpAgentProviderTests
         bool permissionOnPrompt = false,
         bool supportLoad = true,
         bool supportResume = true,
-        bool omitMessageIdsOnPrompt = false) : IPersistentProcessRunner
+        bool omitMessageIdsOnPrompt = false,
+        bool supportConfigOptions = false) : IPersistentProcessRunner
     {
         public FakePersistentProcess? Process { get; private set; }
 
         public PersistentProcessRequest? Request { get; private set; }
+
+        public string? ToolKindOnPrompt { get; set; }
 
         public Task<IPersistentProcess> StartAsync(PersistentProcessRequest request, CancellationToken ct)
         {
@@ -199,7 +284,9 @@ public sealed class AcpAgentProviderTests
                 permissionOnPrompt,
                 supportLoad,
                 supportResume,
-                omitMessageIdsOnPrompt);
+                omitMessageIdsOnPrompt,
+                supportConfigOptions,
+                ToolKindOnPrompt);
             return Task.FromResult<IPersistentProcess>(Process);
         }
     }
@@ -208,7 +295,9 @@ public sealed class AcpAgentProviderTests
         bool permissionOnPrompt,
         bool supportLoad,
         bool supportResume,
-        bool omitMessageIdsOnPrompt) : IPersistentProcess
+        bool omitMessageIdsOnPrompt,
+        bool supportConfigOptions,
+        string? toolKindOnPrompt) : IPersistentProcess
     {
         private readonly Channel<string> _output = Channel.CreateUnbounded<string>();
         private long? _pendingPromptId;
@@ -257,12 +346,23 @@ public sealed class AcpAgentProviderTests
                         });
                         break;
                     case "session/new":
-                        WriteResponse(id, new JsonObject { ["sessionId"] = "external-session" });
+                        var newSession = new JsonObject { ["sessionId"] = "external-session" };
+                        if (supportConfigOptions)
+                        {
+                            newSession["configOptions"] = ConfigurationOptions();
+                        }
+
+                        WriteResponse(id, newSession);
                         break;
                     case "session/load":
                     case "session/resume":
                     case "session/close":
                         WriteResponse(id, new JsonObject());
+                        break;
+                    case "session/set_config_option":
+                        var configParameters = root.GetProperty("params");
+                        var value = configParameters.GetProperty("value").GetString()!;
+                        WriteResponse(id, new JsonObject { ["configOptions"] = ConfigurationOptions(value) });
                         break;
                     case "session/prompt":
                         _pendingPromptId = id.GetInt64();
@@ -301,8 +401,31 @@ public sealed class AcpAgentProviderTests
                 capabilities["resume"] = new JsonObject();
             }
 
+            if (supportConfigOptions)
+            {
+                capabilities["options"] = new JsonObject();
+            }
+
             return capabilities;
         }
+
+        private static JsonArray ConfigurationOptions(string currentModel = "model-1") =>
+            new()
+            {
+                new JsonObject
+                {
+                    ["id"] = "model",
+                    ["name"] = "Model",
+                    ["category"] = "model",
+                    ["type"] = "select",
+                    ["currentValue"] = currentModel,
+                    ["options"] = new JsonArray
+                    {
+                        new JsonObject { ["value"] = "model-1", ["name"] = "Model 1" },
+                        new JsonObject { ["value"] = "model-2", ["name"] = "Model 2" }
+                    }
+                }
+            };
 
         private void CompletePrompt(string stopReason)
         {
@@ -313,6 +436,70 @@ public sealed class AcpAgentProviderTests
 
             if (stopReason == "end_turn")
             {
+                if (toolKindOnPrompt is { } toolKind)
+                {
+                    _output.Writer.TryWrite(new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0",
+                        ["method"] = "session/update",
+                        ["params"] = new JsonObject
+                        {
+                            ["sessionId"] = "external-session",
+                            ["update"] = new JsonObject
+                            {
+                                ["sessionUpdate"] = "tool_call",
+                                ["toolCallId"] = "tool-1",
+                                ["title"] = "Reading project files",
+                                ["name"] = "read_file",
+                                ["kind"] = toolKind,
+                                ["status"] = "pending",
+                                ["content"] = new JsonArray
+                                {
+                                    new JsonObject
+                                    {
+                                        ["type"] = "content",
+                                        ["content"] = new JsonObject
+                                        {
+                                            ["type"] = "text",
+                                            ["text"] = "src/Main.cs"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }.ToJsonString());
+                    _output.Writer.TryWrite(new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0",
+                        ["method"] = "session/update",
+                        ["params"] = new JsonObject
+                        {
+                            ["sessionId"] = "external-session",
+                            ["update"] = new JsonObject
+                            {
+                                ["sessionUpdate"] = "tool_call_update",
+                                ["toolCallId"] = "tool-1",
+                                ["status"] = "in_progress"
+                            }
+                        }
+                    }.ToJsonString());
+                    _output.Writer.TryWrite(new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0",
+                        ["method"] = "session/update",
+                        ["params"] = new JsonObject
+                        {
+                            ["sessionId"] = "external-session",
+                            ["update"] = new JsonObject
+                            {
+                                ["sessionUpdate"] = "tool_call_update",
+                                ["toolCallId"] = "tool-1",
+                                ["status"] = "completed"
+                            }
+                        }
+                    }.ToJsonString());
+                }
+
                 if (omitMessageIdsOnPrompt)
                 {
                     _output.Writer.TryWrite("""

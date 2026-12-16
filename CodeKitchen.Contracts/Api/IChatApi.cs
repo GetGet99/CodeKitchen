@@ -22,11 +22,18 @@ public interface IChatApi
 
     IAsyncEnumerable<ChatEvent> SubscribeAsync(string sessionId, CancellationToken ct);
 
-    Task<Result> OpenSessionAsync(string sessionId, CancellationToken ct);
+    Task<Result<IReadOnlyList<ChatConfigurationOption>>> OpenSessionAsync(
+        string sessionId,
+        CancellationToken ct);
 
     Task<Result> SendPromptAsync(ChatPromptRequest request, CancellationToken ct);
 
     Task<Result> CancelTurnAsync(string sessionId, CancellationToken ct);
+
+    Task<Result<IReadOnlyList<ChatConfigurationOption>>> SetConfigurationOptionAsync(
+        string sessionId,
+        ChatConfigurationSetting setting,
+        CancellationToken ct);
 
     Task<Result> RespondToPermissionAsync(
         string sessionId,

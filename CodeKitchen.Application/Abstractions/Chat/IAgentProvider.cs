@@ -32,11 +32,17 @@ public interface IAgentSession : IAsyncDisposable
 
     ChatCapabilities Capabilities { get; }
 
+    IReadOnlyList<ChatConfigurationOption> ConfigurationOptions { get; }
+
     IAsyncEnumerable<ChatEvent> ReadEventsAsync(CancellationToken ct);
 
     Task<Result> PromptAsync(string text, CancellationToken ct);
 
     Task<Result> CancelTurnAsync(CancellationToken ct);
+
+    Task<Result<IReadOnlyList<ChatConfigurationOption>>> SetConfigurationOptionAsync(
+        ChatConfigurationSetting setting,
+        CancellationToken ct);
 
     Task<Result> RespondToPermissionAsync(
         string requestId,

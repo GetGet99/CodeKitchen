@@ -21,6 +21,7 @@ public sealed record ChatQuestionView(
     bool IsOpeningSession;
     bool IsPreparingSession;
     bool IsSending;
+    bool IsUpdatingConfiguration;
     string PromptDraft = "";
     string? ErrorMessage;
     string? ActionError;
@@ -46,6 +47,8 @@ public partial class OrderChatState : IAsyncDisposable
     public ObservableCollection<AgentProfile> Profiles { get; } = [];
 
     public ObservableCollection<ChatSessionSummary> Sessions { get; } = [];
+
+    public ObservableCollection<ChatConfigurationOption> ConfigurationOptions { get; } = [];
 
     public ChatSessionPreparation? Preparation { get; private set; }
 
@@ -73,6 +76,7 @@ public partial class OrderChatState : IAsyncDisposable
             SelectedTranscript = null;
             SelectedProfile = null;
             PromptDraft = "";
+            ConfigurationOptions.Clear();
         }
 
         OrderNumber = orderNumber;
@@ -286,20 +290,28 @@ public partial class OrderChatState : IAsyncDisposable
         var session = Sessions.FirstOrDefault(item => item.Id == sessionId);
         if (session is null)
         {
+            SelectedSession = null;
+            SelectedTranscript = null;
+            ConfigurationOptions.Clear();
+            ErrorMessage = null;
+            ActionError = null;
             return;
         }
 
         if (SelectedSession is { } previous && previous.Id != sessionId)
         {
             await StopSubscriptionAsync(previous.Id);
+            ConfigurationOptions.Clear();
         }
         else if (session.Status is ChatSessionStatus.Unavailable or ChatSessionStatus.Interrupted)
         {
             await StopSubscriptionAsync(sessionId);
+            ConfigurationOptions.Clear();
         }
 
         SelectedSession = session;
         SelectedTranscript = GetTranscript(session.Id);
+        ErrorMessage = null;
         ActionError = null;
         if (!CanCreateSessions || _subscriptions.ContainsKey(sessionId))
         {
@@ -312,10 +324,15 @@ public partial class OrderChatState : IAsyncDisposable
             var opened = await _chat.OpenSessionAsync(sessionId, ct);
             if (!opened.IsSuccess)
             {
-                ActionError = KitchenErrorFormatter.Format(opened.Error!);
+                ErrorMessage = KitchenErrorFormatter.Format(opened.Error!);
                 await RefreshSessionsAsync(session.OrderNumber, ct);
                 return;
             }
+
+            ReplaceConfigurationOptions(
+                session.Capabilities.AgentConfigurationOptions
+                    ? opened.Value!
+                    : []);
 
             var refreshed = await _chat.GetSessionAsync(sessionId, ct);
             if (refreshed.IsSuccess)
@@ -334,7 +351,7 @@ public partial class OrderChatState : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            ActionError = ex.Message;
+            ErrorMessage = ex.Message;
         }
         finally
         {
@@ -406,6 +423,49 @@ public partial class OrderChatState : IAsyncDisposable
         if (!result.IsSuccess)
         {
             ActionError = KitchenErrorFormatter.Format(result.Error!);
+        }
+    }
+
+    public async Task SetConfigurationOptionAsync(
+        string optionId,
+        string value,
+        CancellationToken ct)
+    {
+        if (SelectedSession is not { } session
+            || !session.Capabilities.AgentConfigurationOptions
+            || IsUpdatingConfiguration)
+        {
+            return;
+        }
+
+        IsUpdatingConfiguration = true;
+        ActionError = null;
+        try
+        {
+            var result = await _chat.SetConfigurationOptionAsync(
+                session.Id,
+                new ChatConfigurationSetting(optionId, value),
+                ct);
+            if (result.IsSuccess && SelectedSession?.Id == session.Id)
+            {
+                ReplaceConfigurationOptions(result.Value!);
+            }
+            else if (!result.IsSuccess)
+            {
+                ActionError = KitchenErrorFormatter.Format(result.Error!);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ActionError = ex.Message;
+        }
+        finally
+        {
+            IsUpdatingConfiguration = false;
         }
     }
 
@@ -549,6 +609,11 @@ public partial class OrderChatState : IAsyncDisposable
             UpdatedAt = changed.At
         };
         Sessions[index] = updated;
+        if (changed.ConfigurationOptions is not null && SelectedSession?.Id == changed.SessionId)
+        {
+            ReplaceConfigurationOptions(changed.ConfigurationOptions);
+        }
+
         if (SelectedSession?.Id == changed.SessionId)
         {
             SelectedSession = updated;
@@ -588,6 +653,15 @@ public partial class OrderChatState : IAsyncDisposable
         if (SelectedSession?.Id == session.Id)
         {
             SelectedSession = session;
+        }
+    }
+
+    private void ReplaceConfigurationOptions(IReadOnlyList<ChatConfigurationOption> options)
+    {
+        ConfigurationOptions.Clear();
+        foreach (var option in options)
+        {
+            ConfigurationOptions.Add(option);
         }
     }
 
@@ -785,15 +859,19 @@ public sealed class ChatTranscript
 
     public void UpsertTool(ChatToolActivity tool)
     {
+        var id = $"tool-{tool.ToolCallId}";
+        var previous = Messages.FirstOrDefault(item => item.Id == id)?.Tool;
         var boundedTool = tool with
         {
-            Title = BoundText(tool.Title),
-            Summary = BoundText(tool.Summary),
-            DisplayContent = BoundText(tool.DisplayContent)
+            Kind = tool.Kind ?? previous?.Kind,
+            ToolName = BoundToolText(tool.ToolName) ?? previous?.ToolName,
+            Title = BoundToolText(tool.Title) ?? previous?.Title,
+            Summary = BoundToolText(tool.Summary) ?? previous?.Summary,
+            DisplayContent = BoundToolText(tool.DisplayContent) ?? previous?.DisplayContent
         };
         var item = new ChatTimelineItem(
-            $"tool-{boundedTool.ToolCallId}",
-            $"Tool · {boundedTool.Title} · {boundedTool.Status}",
+            id,
+            "Tool",
             string.Join(Environment.NewLine, new[] { boundedTool.Summary, boundedTool.DisplayContent }
                 .Where(text => !string.IsNullOrWhiteSpace(text))),
             boundedTool,
@@ -949,4 +1027,7 @@ public sealed class ChatTranscript
 
     private static string BoundText(string? text) =>
         text is null || text.Length <= MaxMessageLength ? text ?? "" : text[..MaxMessageLength];
+
+    private static string? BoundToolText(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : BoundText(text);
 }
