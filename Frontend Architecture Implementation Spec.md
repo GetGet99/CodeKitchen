@@ -7,7 +7,7 @@ contract for the v0 frontend redesign.
 
 The redesign may replace page layouts and presentation components. It must preserve product
 behavior, feature API contracts, database contents, git safety rules, and the existing dependency
-direction. Do not add v1 product features as part of this work.
+direction. Do not add post-v0 product features as part of this work.
 
 The implementation remains in `CodeKitchen.FE`, uses Uno Platform and C# QuickMarkup, and supports
 Native AOT. `KitchenUiComposition` remains the frontend composition root. No backend project or

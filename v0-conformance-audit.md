@@ -15,8 +15,8 @@ Read before starting: `AGENTS.md`, `CodeKitchen Product Direction.md`, `high lev
 
 ## Rules for the implementing agent
 
-- v0 only. Do not add chat, pause, order description, dependencies, recall, diff/push/PR, `mr`, or
-  scheduled cleanup.
+- v0 only. Do not add v0.1 chat, v0.2 pause/descriptions/dependencies/recall, v0.3 diff/push/PR or
+  `mr`, or v0.4+ scheduled cleanup.
 - Do not stage or commit unless asked. Keep the working tree changes scoped to this list.
 - Tests use temporary git repositories and a temporary `CODEKITCHEN_HOME`. Never touch
   `~/.codekitchen` or a real repository.

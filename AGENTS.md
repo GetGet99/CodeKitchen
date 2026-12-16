@@ -25,8 +25,9 @@ The frontend documents supersede earlier frontend guidance where they differ. `h
 for component, page, and visual detail, and update the summaries when they drift.
 `agents-doc/ui-design-system.md` is the short checklist for UI changes.
 
-Do not implement v1 features (chat, pause, order description, dependencies, recall, diff/push/PR,
-`mr`, scheduled cleanup, violation-recovery UI) unless the user asks for them.
+Do not implement post-v0 features (v0.1 chat, v0.2 pause/order descriptions/dependencies/recall,
+v0.3 diff/push/PR/`mr`, or v0.4+ features such as scheduled cleanup and violation-recovery UI)
+unless the user asks for them.
 
 ## Documentation principle
 

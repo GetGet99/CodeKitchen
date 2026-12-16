@@ -29,7 +29,7 @@ composition root, feature state models, API boundaries, and product terminology.
 - Building a general-purpose component framework or extracting every repeated markup fragment.
 - Introducing a third-party design system, styling package, or runtime theme engine without a
   separate need.
-- Implementing v1 product features such as chat, pause, descriptions, dependencies, or recall.
+- Implementing post-v0 product features such as chat, pause, descriptions, dependencies, or recall.
 
 ## Design direction
 

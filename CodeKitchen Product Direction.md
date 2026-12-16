@@ -470,7 +470,8 @@ User in this page can merge to base branch and serve.
 
 Whenever there are no changes locally, there is also a "Mark as served" option - usually used when PRs or MRs are merged. Optionally, a "[trash] Abandon order" is also here.
 
-Design: TBD, out of scope of v0 and v1. user can open folder in code editor or terminal to review code, push code up, and open PR/MR manually
+Design: TBD, out of scope through v0.2. v0.3 adds git operations and diff view; until then, users
+can review code, push, and open PR/MR manually in their editor or terminal.
 
 ### Scheduled cleanup prompt
 
@@ -606,16 +607,28 @@ Implementing Branch: codekitchen/012-implement-user-authentication
 └──────────────────────────────────────────────┘
 ```
 
-## v1
-
-[To be planned in more detail]
-
-v1 scope: ACP only but make sure to design interface that make it possible to provide OpenCode implementation.
+## v0.1
 
 This stage implements Chat interfaces and Chat Session features.
 
-## v1.1
+Chat sessions and chat UI for each order
+
+v0.1 scope: ACP only but make sure to design interface that make it possible to provide OpenCode implementation.
+
+## v0.2
+
+Filling in missing features
+- Order descriptions
+- Order dependencies
+- Pause/resume order
+- Recall and Logbook management
+
+## v0.3
 
 [To be planned in more detail]
 
 This stage implements Git operation and diff view.
+
+## v0.4+
+
+The reset of the spec is TBD

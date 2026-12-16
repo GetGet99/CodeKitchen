@@ -1,6 +1,6 @@
 # CodeKitchen — High Level Design
 
-Status: architecture draft for v0, with explicit extension points for v1 and later.
+Status: architecture draft for v0, with explicit extension points for later stages.
 
 Product behavior is defined by `CodeKitchen Product Direction.md`. This document defines how that
 behavior is built: layers, interfaces, wiring, persistence, file layout, and the safety rules that
@@ -93,7 +93,7 @@ CodeKitchen.Application
         │
         +----------------+------------------+---------------------+
         v                v                  v                     v
-Storage.Sqlite     Git (git CLI)      Platform (process,     Agents (v1)
+    Storage.Sqlite     Git (git CLI)      Platform (process,     Agents (v0.1)
 repositories       worktrees,         filesystem, lock,      ACP / OpenCode
                    branches           launcher, logs
 ```
@@ -132,7 +132,7 @@ CodeKitchen.Git/                    git CLI adapter, worktree/branch probes
 CodeKitchen.Platform/               process runner, filesystem, lock, launcher, logs
 CodeKitchen.Hosting/                backend composition root and kitchen lifecycle
 CodeKitchen.FE/                     Uno Platform application (renamed from the current project)
-CodeKitchen.Agents/                 v1 agent adapters (ACP, OpenCode)
+CodeKitchen.Agents/                 v0.1 agent adapter (ACP)
 tests/
   CodeKitchen.Application.Tests/
   CodeKitchen.Git.Tests/
@@ -151,7 +151,7 @@ tests/
 | `CodeKitchen.Git` | `IGitProbe`, worktree/branch operations, output parsing | Application, Contracts |
 | `CodeKitchen.Platform` | `IProcessRunner`, `IFileSystem`, `IKitchenInstanceCoordinator`, `IWorkspaceLauncher`, logs | Application, Contracts |
 | `CodeKitchen.Hosting` | `CodeKitchenRuntime`, DI, kitchen session construction, reconciliation call | Application, Contracts, all adapters |
-| `CodeKitchen.Agents` (v1) | `IAgentProvider` implementations | Application, Contracts |
+| `CodeKitchen.Agents` (v0.1) | `IAgentProvider` implementation | Application, Contracts |
 | `CodeKitchen.FE` | Uno UI and QuickMarkup components | Contracts, Hosting |
 
 Dependency direction:
@@ -527,7 +527,7 @@ used.
 | --- | --- |
 | `Number` | Monotonic order number; never reused; displayed as `#012` |
 | `Title` | Single-line user title |
-| `Status` | `Planned`, `Active`, `Paused` (v1), `Served`, `Abandoned` |
+| `Status` | `Planned`, `Active`, `Paused` (v0.2), `Served`, `Abandoned` |
 | `BranchName` | Order branch, set when the order starts or a start attempt reserves it |
 | `BaseRef` | Exact base selected for this order; source of truth for ancestry |
 | `CreatedAt`, `UpdatedAt` | UTC timestamps |
@@ -599,15 +599,15 @@ Planned ──Start──► Active ──Serve────► Served
    │                  │
    │                  ├──Abandon────► Abandoned
    │                  │
-   │                  └──Pause──────► Paused ──Resume──► Active      (v1)
+   │                  └──Pause──────► Paused ──Resume──► Active      (v0.2)
    │
    └──Abandon────────────────────────► Abandoned
 
-Served / Abandoned ──Recall──► Planned or Active                     (v1)
+Served / Abandoned ──Recall──► Planned or Active                     (v0.2)
 ```
 
 v0 implements `Planned`, `Active`, `Served`, and `Abandoned`. `Paused` is reserved in the enum and
-database check so v1 does not need a destructive table rebuild, but v0 never writes it.
+database check so v0.2 does not need a destructive table rebuild, but v0 never writes it.
 
 All transitions are implemented in domain methods and unit-tested independently of git and SQL.
 The application first runs a preflight, then mutates git/filesystem, then revalidates inside the
@@ -1225,13 +1225,13 @@ script has completed successfully.
 
 Preconditions for both `Served` and `Abandoned`:
 
-- Order is `Active` (or `Paused` in v1).
+- Order is `Active` (or `Paused` in v0.2).
 - Assigned bench exists and its path exists.
 - The bench has the order's branch checked out, not another branch and not detached.
 - The order branch is not checked out in any other worktree.
 - The worktree is not in the middle of a rebase, merge, cherry-pick, revert, or bisect.
 - `git status --porcelain --untracked-files=normal` is empty.
-- No chat session is working in the bench (v1).
+- No chat session is working in the bench (v0.1).
 
 Abandoning a `Planned` order is the one exception: it has no bench, so there is nothing to check.
 It only records the finished state; a branch reserved by a failed start remains owned by the order.
@@ -1289,7 +1289,7 @@ than becoming a recovery-only UI.
 
 ### 8.6 Logbook
 
-v0 shows finished orders, newest first. Recall, delete, unlink branch, and delete branch are v1.
+v0 shows finished orders, newest first. Recall, delete, unlink branch, and delete branch are v0.2.
 
 When implemented, those actions obey:
 
@@ -1389,7 +1389,7 @@ never created with `-B`, force, or a reset.
    fetch. If it fails and `refs/remotes/<remote>/<branch>` exists, continue. Otherwise fail.
 5. Resolve to a commit for branch creation; the stored `base_ref` remains the user-facing ref string.
 
-### 9.5 Merge and `mr` (v1.1)
+### 9.5 Merge and `mr` (v0.3)
 
 - The app records `base_ref`; `mr-base` is only a mirror for the `mr` CLI.
 - If the my-cli `mr` is detected (by `mr-diff` availability), set the base after branch creation with
@@ -1575,13 +1575,13 @@ Notes:
   1:1 relationship enforceable by the database.
 - `ON DELETE RESTRICT` prevents deleting an order that still owns a bench. The application clears
   the assignment first.
-- `Paused` is reserved in the CHECK in v0 so v1 can enable pause with no table rebuild.
+- `Paused` is reserved in the CHECK in v0 so v0.2 can enable pause with no table rebuild.
 - Relationships: `orders` 1—0..1 `benches` through `benches.assigned_order_id`; `orders` 1—*
   `operations`; `benches` 1—* `operations`. The `kitchen` table has a single row.
 
 ### 10.4 Future migrations (not part of v0)
 
-v1 chat metadata:
+v0.1 chat metadata:
 
 ```sql
 CREATE TABLE chat_sessions (
@@ -1599,7 +1599,7 @@ CREATE TABLE chat_sessions (
 CREATE INDEX ix_chat_sessions_order ON chat_sessions(order_id, updated_at);
 ```
 
-v1+ order dependencies:
+v0.2 order dependencies:
 
 ```sql
 CREATE TABLE order_dependencies (
@@ -1610,9 +1610,9 @@ CREATE TABLE order_dependencies (
 );
 ```
 
-Future order description is a nullable `description` column added by migration. v0 does not create
-it. Chat transcripts are not stored by CodeKitchen in v1; they remain with the agent provider, and
-only local session metadata is persisted.
+Order descriptions are added as a nullable `description` column by a v0.2 migration. v0 does not
+create it. Chat transcripts are not stored by CodeKitchen in v0.1; they remain with the agent
+provider, and only local session metadata is persisted.
 
 ### 10.5 Migrations
 
@@ -1952,7 +1952,7 @@ UI behavior is verified with the Uno app tooling against a temporary repository:
 - No chat, pause, description, dependencies, recall, branch cleanup, diff view, push, PR/MR,
   `mr`, scheduled cleanup, or violation recovery UI.
 
-### 15.2 v1: chat sessions
+### 15.2 v0.1: chat sessions
 
 `CodeKitchen.Agents` is added. It implements an agent port defined by Application:
 
@@ -1975,7 +1975,7 @@ public interface IAgentProvider
 ```
 
 - ACP is the first implementation.
-- An OpenCode v2 implementation is added behind the same port.
+- An OpenCode v2 provider is unplanned and belongs to v0.4+.
 - `chat_sessions` stores local metadata only.
 - Session states map to the card icons from the product direction:
   question, permission request, working, completed, idle.
@@ -1984,7 +1984,7 @@ public interface IAgentProvider
 - The frontend chat page borrows the UnoVibe message/tool-view rendering ideas, but not its provider
   wiring: chat state is its own model and API.
 
-### 15.3 v1.1: git review and merge
+### 15.3 v0.3: git review and merge
 
 - `IGitReviewApi` for diff, stage/unstage, commit, push.
 - `IMergeTool` adapter for my-cli `mr`/`mr-diff`.
@@ -1994,14 +1994,22 @@ public interface IAgentProvider
 - Order remains cooking until merge succeeds.
 - Publishing a PR/MR does not change the order state.
 
-### 15.4 Later
+### 15.4 v0.2
 
+- Order descriptions.
 - Pause/resume.
 - Order dependencies.
 - Recall and logbook management.
+
+### 15.5 v0.4+
+
 - Branch cleanup advisor and scheduled prompt. Staleness uses the order's finished state, not a
   merge check. A branch is deletable only when it is finished, not checked out, not the recorded
   `base_ref` of any unfinished order, and not referenced by any worktree's `mr base`.
+- Violation-recovery UI.
+
+### 15.6 Far future
+
 - Remote kitchen. The Contracts boundary, async APIs, ports, and stateless application services are
   the preparation: a remote host implements the same feature APIs and the UI does not change.
 - CodeKitchen-owned agent loop with a user-provided OpenAI-compatible key.
@@ -2023,10 +2031,10 @@ public interface IAgentProvider
 10. Implement benches page actions and the operation feed.
 11. Implement logbook read-only and settings.
 12. Add v0 UI polish, diagnostics, and end-to-end verification.
-13. Start v1 with the agent port and ACP adapter.
+13. Start v0.1 with the agent port and ACP adapter.
 
 Each step should leave the app runnable. v0 is not a throwaway prototype: the contracts and
-persistence written in steps 1-5 stay for v1.
+persistence written in steps 1-5 stay for later stages.
 
 ---
 
