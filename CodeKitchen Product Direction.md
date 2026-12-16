@@ -189,7 +189,8 @@ Logbook shows the list of finished orders.
 
 #### Chat Page
 
-TODO Design: similar to UnoVibe FE.
+Use UnoVibe as a visual reference only. The v0.1 chat workspace and capability design are detailed in
+`v0.1 high level design.md`.
 
 ### Order's branch
 

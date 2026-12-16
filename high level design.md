@@ -1965,6 +1965,8 @@ public interface IAgentProvider
   order's bench path and branch.
 - The frontend chat page borrows the UnoVibe message/tool-view rendering ideas, but not its provider
   wiring: chat state is its own model and API.
+- The v0.1 chat handoff, capability model, session lifecycle, and ACP adapter plan are specified in
+  `v0.1 high level design.md`.
 
 ### 15.3 v0.3: git review and merge
 
