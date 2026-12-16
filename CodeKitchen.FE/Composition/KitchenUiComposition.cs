@@ -13,6 +13,8 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private IKitchenSession? _session;
     private CancellationTokenSource? _eventsCts;
     private Task? _eventLoop;
+    private CancellationTokenSource? _activationCts;
+    private Task? _activationLoop;
     private OperationFeedState? _operationFeed;
     private string? _currentFolder;
     private KitchenShell? _kitchenShell;
@@ -31,6 +33,8 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     }
 
     public event Action<UIElement>? ContentChanged;
+
+    public event Action? ActivationRequested;
 
     public async Task<KitchenOpenResult> OpenFolderAsync(string folder)
     {
@@ -75,6 +79,9 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         _eventsCts = new CancellationTokenSource();
         var token = _eventsCts.Token;
         _eventLoop = RunEventLoopAsync(session, board, benches, logbook, orderDetails, token);
+
+        _activationCts = new CancellationTokenSource();
+        _activationLoop = RunActivationLoopAsync(session, _activationCts.Token);
 
         var kitchenShell = new KitchenShell(
             _shell,
@@ -133,6 +140,31 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         }
 
         await OpenKitchenAsync(_currentFolder);
+    }
+
+    private async Task RunActivationLoopAsync(IKitchenSession session, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var _ in session.Activation.ReadAsync(ct))
+            {
+                try
+                {
+                    ActivationRequested?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "The activated window could not be focused.");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The kitchen activation stream stopped unexpectedly.");
+        }
     }
 
     private async Task RunEventLoopAsync(
@@ -200,11 +232,17 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private async Task ClearUiSessionAsync()
     {
         _eventsCts?.Cancel();
+        _activationCts?.Cancel();
         try
         {
             if (_eventLoop is not null)
             {
                 await _eventLoop;
+            }
+
+            if (_activationLoop is not null)
+            {
+                await _activationLoop;
             }
         }
         finally
@@ -212,6 +250,9 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             _eventLoop = null;
             _eventsCts?.Dispose();
             _eventsCts = null;
+            _activationLoop = null;
+            _activationCts?.Dispose();
+            _activationCts = null;
             try
             {
                 if (_operationFeed is not null)

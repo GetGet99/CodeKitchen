@@ -35,6 +35,8 @@ namespace CodeKitchen.FE.Pages;
                                   Height=`KitchenMetrics.ProgressIndicatorSize` />
                     <TextBlock Visibility=`Vis(IsOpening)` Text="Opening repository…" VerticalAlignment=Center />
                 </StackPanel>
+                <StatusLabel Label=`OpenNotice ?? ""` Tone=`StatusTone.Success` Icon=`Symbol.CheckMark`
+                             Visibility=`Vis(OpenNotice is not null)` />
                 <InlineError Message=`OpenError ?? ""` Visibility=`Vis(OpenError is not null)` />
                 <StackPanel Spacing=`KitchenMetrics.CompactGap`>
                     <SectionHeading Title="Recent repositories" />
@@ -86,6 +88,8 @@ public sealed partial class KitchenPickerPage : IQuickMarkupComponent<UIElement>
     private bool IsLoading => state.IsLoading;
 
     private string? OpenError => state.OpenError;
+
+    private string? OpenNotice => state.OpenNotice;
 
     private string? ErrorMessage => state.ErrorMessage;
 

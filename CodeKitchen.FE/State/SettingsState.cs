@@ -4,8 +4,8 @@ namespace CodeKitchen.FE.State;
     bool IsLoading = true;
     string? ErrorMessage;
     KitchenProfile? Profile;
-    string EditorCommand = "";
-    string TerminalCommand = "";
+    string? EditorCommand;
+    string? TerminalCommand;
     string BenchWarningLimit = "15";
     string BenchMaxLimit = "20";
     string BenchRoot = "";
@@ -52,8 +52,8 @@ public partial class SettingsState
                 BenchRoot = Profile.BenchRoot ?? "";
             }
 
-            EditorCommand = appResult.Value!.EditorCommand ?? "";
-            TerminalCommand = appResult.Value.TerminalCommand ?? "";
+            EditorCommand = appResult.Value!.EditorCommand;
+            TerminalCommand = appResult.Value.TerminalCommand;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

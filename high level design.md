@@ -807,7 +807,7 @@ public interface IBenchApi
 {
     Task<Result<BenchList>> GetAsync(CancellationToken ct);
     Task<Result<BenchInfo>> RecheckAsync(long benchNumber, CancellationToken ct);
-    Task<Result> RemoveAsync(long benchNumber);
+    Task<Result> RemoveAsync(BenchRemovalRequest request);
     Task<Result> ReleaseOwnershipAsync(long benchNumber);
     Task<Result<BenchRemovalReport>> RemoveUnusedAsync();
 }
@@ -882,7 +882,8 @@ public sealed record OrderCard(
     BenchRef? Bench,
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
-    DateTimeOffset? FinishedAt);
+    DateTimeOffset? FinishedAt,
+    string? Diagnostic);
 
 public sealed record OrderDetail(
     long Number,
@@ -893,7 +894,8 @@ public sealed record OrderDetail(
     BenchInfo? Bench,
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
-    DateTimeOffset? FinishedAt);
+    DateTimeOffset? FinishedAt,
+    string? Diagnostic);
 
 public sealed record OrderBoard(
     IReadOnlyList<OrderCard> Active,
@@ -921,6 +923,8 @@ public sealed record BenchRef(long Number, string Path, BenchState State, BenchH
 public sealed record BenchList(
     IReadOnlyList<BenchInfo> Benches,
     KitchenCapacity Capacity);
+
+public sealed record BenchRemovalRequest(long BenchNumber, bool Force);
 
 public sealed record BenchRemovalReport(IReadOnlyList<BenchRemovalResult> Results);
 
@@ -1453,11 +1457,13 @@ CREATE TABLE kitchens (
 );
 
 CREATE TABLE app_settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+    key     TEXT PRIMARY KEY,
+    value   TEXT NOT NULL,
+    present INTEGER NOT NULL DEFAULT 1
 );
 ```
 
+`present = 0` records an absent setting so it stays distinct from an empty string.
 `git_common_dir` is the identity. `repository_root` is informational for display and recovery. The
 global database holds no order or bench data.
 
@@ -1497,6 +1503,7 @@ CREATE TABLE orders (
     updated_at  INTEGER NOT NULL,
     started_at  INTEGER,
     finished_at INTEGER,
+    diagnostic  TEXT,
     CHECK ((branch_name IS NULL) = (base_ref IS NULL)),
     CHECK (status NOT IN ('Active', 'Paused')
            OR (branch_name IS NOT NULL AND base_ref IS NOT NULL)),

@@ -32,7 +32,7 @@ public sealed class RemoveUnusedBenchesHandler(
         var results = new List<BenchRemovalResult>();
         foreach (var bench in candidates)
         {
-            var result = await removeBench.ExecuteAsync(bench.Number);
+            var result = await removeBench.ExecuteAsync(new BenchRemovalRequest(bench.Number, false));
             results.Add(result.IsSuccess
                 ? new BenchRemovalResult(bench.Number, true, null)
                 : new BenchRemovalResult(bench.Number, false, result.Error));

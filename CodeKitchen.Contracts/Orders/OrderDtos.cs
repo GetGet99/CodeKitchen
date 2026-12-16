@@ -11,7 +11,8 @@ public sealed record OrderCard(
     BenchRef? Bench,
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
-    DateTimeOffset? FinishedAt);
+    DateTimeOffset? FinishedAt,
+    string? Diagnostic);
 
 public sealed record OrderDetail(
     long Number,
@@ -22,7 +23,8 @@ public sealed record OrderDetail(
     BenchInfo? Bench,
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
-    DateTimeOffset? FinishedAt);
+    DateTimeOffset? FinishedAt,
+    string? Diagnostic);
 
 public sealed record KitchenCapacity(
     int OwnedBenches,

@@ -80,7 +80,7 @@ public sealed partial class BenchRow : IQuickMarkupComponent<UIElement>
     public event Func<long, Task>? OpenOrderRequested;
     public event Func<long, Task>? RecheckRequested;
     public event Func<BenchRef, WorkspaceTarget, Task>? WorkspaceRequested;
-    public event Func<long, Task>? RemoveRequested;
+    public event Func<BenchInfo, Task>? RemoveRequested;
     public event Func<long, Task>? ReleaseOwnershipRequested;
 
     private static Visibility Vis(bool visible) =>
@@ -121,7 +121,7 @@ public sealed partial class BenchRow : IQuickMarkupComponent<UIElement>
     private Task RequestTerminalAsync() => RequestWorkspaceAsync(WorkspaceTarget.Terminal);
 
     private Task RequestRemoveAsync() =>
-        RemoveRequested is { } request ? request(Bench.Number) : Task.CompletedTask;
+        RemoveRequested is { } request ? request(Bench) : Task.CompletedTask;
 
     private Task RequestReleaseAsync() =>
         ReleaseOwnershipRequested is { } request ? request(Bench.Number) : Task.CompletedTask;

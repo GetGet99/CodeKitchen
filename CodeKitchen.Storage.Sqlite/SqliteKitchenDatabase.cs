@@ -7,7 +7,7 @@ public sealed class SqliteKitchenDatabase : IKitchenDatabase
 {
     public Task InitializeAsync(string databasePath, CancellationToken ct)
     {
-        new SqliteSchemaMigrator(databasePath, "Migrations.Kitchen", 1).Migrate();
+        new SqliteSchemaMigrator(databasePath, "Migrations.Kitchen", 2).Migrate();
         return Task.CompletedTask;
     }
 }

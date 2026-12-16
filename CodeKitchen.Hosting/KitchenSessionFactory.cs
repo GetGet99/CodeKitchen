@@ -31,13 +31,7 @@ public sealed class KitchenSessionFactory
         services.AddSingleton(appSettings);
         services.AddCodeKitchenApplication();
         services.AddCodeKitchenPlatform();
-        services.AddCodeKitchenGit();
-
-        // Override the git adapters with a process bound to this kitchen's repository root.
-        services.AddSingleton(new GitProcess(new ProcessRunner()) { DefaultWorkingDirectory = context.RepositoryRoot });
-        services.AddSingleton<IGitProbe>(sp => new GitProbe(sp.GetRequiredService<GitProcess>(), sp.GetRequiredService<IFileSystem>()));
-        services.AddSingleton<IGitBranches, GitBranches>();
-        services.AddSingleton<IGitWorktrees, GitWorktrees>();
+        services.AddCodeKitchenGit(context.RepositoryRoot);
 
         services.AddSingleton<IUnitOfWorkFactory>(_ => new SqliteUnitOfWorkFactory(context.DatabasePath));
         services.AddSingleton<IKitchenInstanceLease>(context.Lease);

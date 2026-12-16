@@ -79,13 +79,13 @@ public sealed partial class SettingsPage : IQuickMarkupComponent<UIElement>
 
     private string EditorCommandValue
     {
-        get => state.EditorCommand;
+        get => state.EditorCommand ?? string.Empty;
         set => state.EditorCommand = value;
     }
 
     private string TerminalCommandValue
     {
-        get => state.TerminalCommand;
+        get => state.TerminalCommand ?? string.Empty;
         set => state.TerminalCommand = value;
     }
 

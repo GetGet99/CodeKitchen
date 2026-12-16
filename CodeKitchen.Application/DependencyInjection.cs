@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddSingleton<UseCases.Kitchens.OpenKitchenHandler>();
         services.AddSingleton<UseCases.Git.BaseRefResolver>();
         services.AddSingleton<UseCases.Benches.BenchSafetyChecker>();
+        services.AddSingleton<UseCases.Benches.BenchHealthProbe>();
         services.AddSingleton<UseCases.Git.ListRefsQuery>();
         services.AddSingleton<UseCases.Kitchens.SaveKitchenSetupHandler>();
         services.AddSingleton<UseCases.Kitchens.ReconcileKitchenHandler>();

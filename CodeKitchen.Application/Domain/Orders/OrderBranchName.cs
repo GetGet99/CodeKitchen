@@ -31,11 +31,6 @@ public static class OrderBranchName
 
         foreach (var token in title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (ContainsNonAscii(token))
-            {
-                continue;
-            }
-
             var cleaned = new StringBuilder(token.Length);
             foreach (var character in token)
             {
@@ -67,18 +62,5 @@ public static class OrderBranchName
         }
 
         return slug.Length == 0 ? string.Empty : $"-{slug}";
-    }
-
-    private static bool ContainsNonAscii(string value)
-    {
-        foreach (var character in value)
-        {
-            if (character > 0x7F)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

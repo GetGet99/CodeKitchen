@@ -58,10 +58,78 @@ public sealed class WorkspaceLauncherTests
         }
     }
 
+    [Fact]
+    public async Task OpenEditor_UsesConfiguredCommandAndBenchDirectory()
+    {
+        var starter = new FakeProcessStarter();
+        var settings = new FakeAppSettingsApi(new AppSettings("my-editor", null));
+        var launcher = new WorkspaceLauncher(starter, settings);
+
+        var result = await launcher.OpenAsync("/benches/bench-001", WorkspaceTarget.Editor, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        var request = Assert.IsType<ProcessStartRequest>(starter.Request);
+        Assert.Equal("my-editor", request.FileName);
+        Assert.Equal(["/benches/bench-001"], request.Arguments);
+        Assert.Equal("/benches/bench-001", request.WorkingDirectory);
+    }
+
+    [Fact]
+    public async Task OpenEditor_WithoutConfiguredCommand_FallsBackToCode()
+    {
+        var starter = new FakeProcessStarter();
+        var settings = new FakeAppSettingsApi(new AppSettings(null, null));
+        var launcher = new WorkspaceLauncher(starter, settings);
+
+        var result = await launcher.OpenAsync("/benches/bench-001", WorkspaceTarget.Editor, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        var request = Assert.IsType<ProcessStartRequest>(starter.Request);
+        Assert.Equal("code", request.FileName);
+        Assert.Equal(["/benches/bench-001"], request.Arguments);
+        Assert.Equal("/benches/bench-001", request.WorkingDirectory);
+    }
+
+    [Fact]
+    public async Task OpenEditor_WhenConfiguredLaunchFails_ReturnsSettingsHint()
+    {
+        var starter = new FakeProcessStarter
+        {
+            StartException = new InvalidOperationException("Editor process could not start.")
+        };
+        var settings = new FakeAppSettingsApi(new AppSettings("missing-editor", null));
+        var launcher = new WorkspaceLauncher(starter, settings);
+
+        var result = await launcher.OpenAsync("/benches/bench-001", WorkspaceTarget.Editor, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Could not launch the configured editor.", result.Error!.Message);
+        Assert.Equal("Check the editor command in Settings.", result.Error.Hint);
+    }
+
+    [Fact]
+    public async Task OpenEditor_WhenSettingsReadFails_ReturnsSettingsError()
+    {
+        var starter = new FakeProcessStarter();
+        var settings = new FakeAppSettingsApi(new AppSettings(null, null))
+        {
+            GetResult = Result<AppSettings>.Fail(KitchenErrorCode.Unexpected, "Settings could not be read.")
+        };
+        var launcher = new WorkspaceLauncher(starter, settings);
+
+        var result = await launcher.OpenAsync("/benches/bench-001", WorkspaceTarget.Editor, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Settings could not be read.", result.Error!.Message);
+        Assert.Null(starter.Request);
+    }
+
     private sealed class FakeAppSettingsApi(AppSettings settings) : IAppSettingsApi
     {
+        public Result<AppSettings>? GetResult { get; init; }
+
         public Task<Result<AppSettings>> GetAsync(CancellationToken ct) =>
-            Task.FromResult(Result<AppSettings>.Ok(settings));
+            Task.FromResult(GetResult ?? Result<AppSettings>.Ok(settings));
 
         public Task<Result> SaveAsync(AppSettings updatedSettings, CancellationToken ct) =>
             Task.FromResult(Result.Ok());

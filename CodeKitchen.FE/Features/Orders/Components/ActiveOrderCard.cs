@@ -15,6 +15,8 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                 Padding=`KitchenMetrics.CardInsets`>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
                 <OrderCardHeader Card=`Card` />
+                <InlineError Message=`Card.Diagnostic ?? ""`
+                             Visibility=`Vis(Card.Diagnostic is not null)` />
                 <StackPanel Spacing=`KitchenMetrics.CompactGap`
                             Margin=`new Thickness(0,KitchenMetrics.ControlGap,0,KitchenMetrics.ControlGap)`>
                     <TextBlock Text=`Card.Title` FontSize=`KitchenMetrics.SectionTitleSize`

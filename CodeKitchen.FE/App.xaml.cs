@@ -59,6 +59,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
                 new WindowFolderPickerService(window),
                 _provider.GetRequiredService<ILogger<KitchenUiComposition>>());
             _currentUi.ContentChanged += content => window.Child = content;
+            _currentUi.ActivationRequested += window.Activate;
             window.Child = await _currentUi.CreatePickerAsync(CancellationToken.None);
         }
         catch (Exception ex)

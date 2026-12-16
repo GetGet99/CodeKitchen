@@ -17,9 +17,9 @@ public sealed class FakeBoardApi : IOrderBoardApi
     public OrderBoard Board { get; set; } = new(
         [new OrderCard(1, "Active task", OrderStatus.Active, "codekitchen/001-active-task", "main",
             new BenchRef(1, "/benches/bench-001", BenchState.Occupied, BenchHealth.Ok),
-            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null)],
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null, null)],
         [new OrderCard(2, "Planned task", OrderStatus.Planned, null, null, null,
-            new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero), null, null)],
+            new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero), null, null, null)],
         new KitchenCapacity(2, 1, 15, 20));
 
     public Func<CancellationToken, Task<Result<OrderBoard>>>? GetHandler { get; set; }
@@ -53,7 +53,7 @@ public sealed class FakeOrderApi : IOrderApi
             "codekitchen/001-active-task", "main",
             new BenchInfo(1, BenchState.Occupied, BenchHealth.Ok, "/benches/bench-001", 1,
                 new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null),
-            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null));
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), null, null, null));
 
     public Func<long, CancellationToken, Task<Result<OrderDetail>>>? GetHandler { get; set; }
 
@@ -69,7 +69,7 @@ public sealed class FakeOrderApi : IOrderApi
     {
         Creates.Add(request);
         return Task.FromResult(CreateResult
-            ?? Result<OrderDetail>.Ok(new OrderDetail(3, request.Title, OrderStatus.Planned, null, null, null, DateTimeOffset.UtcNow, null, null)));
+            ?? Result<OrderDetail>.Ok(new OrderDetail(3, request.Title, OrderStatus.Planned, null, null, null, DateTimeOffset.UtcNow, null, null, null)));
     }
 
     public Task<Result<OrderDetail>> StartAsync(StartOrderRequest request)
@@ -81,13 +81,13 @@ public sealed class FakeOrderApi : IOrderApi
     public Task<Result<OrderDetail>> FinishAsync(FinishOrderRequest request)
     {
         Finishes.Add(request);
-        return Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(request.OrderNumber, "task", OrderStatus.Served, null, null, null, DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow)));
+        return Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(request.OrderNumber, "task", OrderStatus.Served, null, null, null, DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow, null)));
     }
 
     public Task<Result<OrderDetail>> AbandonAndDiscardAsync(long orderNumber)
     {
         Discards.Add(orderNumber);
-        return Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(orderNumber, "task", OrderStatus.Abandoned, null, null, null, DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow)));
+        return Task.FromResult(Result<OrderDetail>.Ok(new OrderDetail(orderNumber, "task", OrderStatus.Abandoned, null, null, null, DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow, null)));
     }
 }
 
@@ -120,7 +120,13 @@ public sealed class FakeBenchApi : IBenchApi
     public Task<Result<BenchInfo>> RecheckAsync(long benchNumber, CancellationToken ct) =>
         Task.FromResult(Result<BenchInfo>.Ok(_benches.Benches[0]));
 
-    public Task<Result> RemoveAsync(long benchNumber) => Task.FromResult(Result.Ok());
+    public List<BenchRemovalRequest> Removals { get; } = [];
+
+    public Task<Result> RemoveAsync(BenchRemovalRequest request)
+    {
+        Removals.Add(request);
+        return Task.FromResult(Result.Ok());
+    }
 
     public Task<Result> ReleaseOwnershipAsync(long benchNumber) => Task.FromResult(Result.Ok());
 
@@ -424,7 +430,7 @@ public class OrderBoardStateTests
         var bed = new TestBed();
         bed.Orders.CreateResult = Result<OrderDetail>.Ok(
             new OrderDetail(3, "Cook something", OrderStatus.Planned, null, null, null,
-                DateTimeOffset.UtcNow, null, null));
+                DateTimeOffset.UtcNow, null, null, null));
         bed.Orders.StartResult = Result<OrderDetail>.Fail(KitchenErrorCode.BenchLimitReached, "No bench available.");
 
         var started = await bed.BoardState.CreateAsync("Cook something", true);
@@ -632,6 +638,7 @@ public class OrderDetailsStateTests
                     "The bench has uncommitted changes."),
                 DateTimeOffset.UtcNow,
                 null,
+                null,
                 null))
         };
         var state = new OrderDetailsState(
@@ -647,6 +654,47 @@ public class OrderDetailsStateTests
 
 public class BenchAndLogbookStateTests
 {
+    [Fact]
+    public async Task RemoveWithConfirmation_CancelDoesNotCallApi()
+    {
+        var api = new FakeBenchApi();
+        var state = new BenchesState(
+            api,
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        var bench = new BenchInfo(1, BenchState.Available, BenchHealth.Dirty, "/benches/bench-001", null,
+            DateTimeOffset.UtcNow, null, "Dirty.");
+
+        var removed = await state.RemoveWithConfirmationAsync(bench, _ => Task.FromResult(false));
+
+        Assert.False(removed);
+        Assert.Empty(api.Removals);
+    }
+
+    [Fact]
+    public async Task RemoveWithConfirmation_ConfirmSendsForceForUnhealthyBench()
+    {
+        var api = new FakeBenchApi();
+        var state = new BenchesState(
+            api,
+            new FakeWorkspaceApi(),
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        var bench = new BenchInfo(1, BenchState.Available, BenchHealth.Dirty, "/benches/bench-001", null,
+            DateTimeOffset.UtcNow, null, "Dirty.");
+        BenchRemovalPrompt? prompt = null;
+
+        var removed = await state.RemoveWithConfirmationAsync(bench, p =>
+        {
+            prompt = p;
+            return Task.FromResult(true);
+        });
+
+        Assert.True(removed);
+        Assert.NotNull(prompt);
+        Assert.True(prompt!.Force);
+        Assert.Equal(new BenchRemovalRequest(1, true), Assert.Single(api.Removals));
+    }
+
     [Fact]
     public async Task RemoveUnusedAsync_PreservesPerBenchResults()
     {
@@ -855,6 +903,22 @@ public class SettingsStateTests
     }
 
     [Fact]
+    public async Task SaveAsync_SendsNullForBlankCommands()
+    {
+        var appSettings = new FakeAppSettingsApi();
+        var state = new SettingsState(new FakeSetupApi(null), appSettings)
+        {
+            EditorCommand = "  ",
+            TerminalCommand = "  "
+        };
+
+        Assert.True(await state.SaveAsync());
+        Assert.NotNull(appSettings.LastSaved);
+        Assert.Null(appSettings.LastSaved!.EditorCommand);
+        Assert.Null(appSettings.LastSaved.TerminalCommand);
+    }
+
+    [Fact]
     public async Task SaveAsync_SurfacesAppSettingsFailure()
     {
         var appSettings = new FakeAppSettingsApi
@@ -901,6 +965,24 @@ public class KitchenPickerStateTests
         await state.LoadRecentAsync(CancellationToken.None);
         Assert.False(state.IsLoading);
         Assert.Equal("Thrown failure.", state.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task OpenFolderAsync_ActivatedExistingInstance_IsNotAnError()
+    {
+        var state = new KitchenPickerState(
+            new FakeKitchenRuntime(),
+            _ => Task.FromResult(new KitchenOpenResult(
+                KitchenOpenStatus.ActivatedExistingInstance,
+                null,
+                null)));
+
+        var opened = await state.OpenFolderAsync("/repo");
+
+        Assert.True(opened);
+        Assert.Null(state.OpenError);
+        Assert.NotNull(state.OpenNotice);
+        Assert.False(state.IsOpening);
     }
 
     [Fact]
@@ -961,8 +1043,13 @@ public sealed class FakeAppSettingsApi : IAppSettingsApi
     public Task<Result<AppSettings>> GetAsync(CancellationToken ct) =>
         GetHandler?.Invoke(ct) ?? Task.FromResult(Result<AppSettings>.Ok(new AppSettings(null, null)));
 
-    public Task<Result> SaveAsync(AppSettings settings, CancellationToken ct) =>
-        Task.FromResult(SaveResult);
+    public AppSettings? LastSaved { get; private set; }
+
+    public Task<Result> SaveAsync(AppSettings settings, CancellationToken ct)
+    {
+        LastSaved = settings;
+        return Task.FromResult(SaveResult);
+    }
 }
 
 public static class LoadAssertions
@@ -985,5 +1072,5 @@ public static class StateTestHelpers
         new(number, $"Order {number}", OrderStatus.Active, null, "main",
             new BenchInfo(1, BenchState.Occupied, BenchHealth.Ok, "/benches/bench-001", number,
                 DateTimeOffset.UtcNow, null, null),
-            DateTimeOffset.UtcNow, null, null);
+            DateTimeOffset.UtcNow, null, null, null);
 }

@@ -1,6 +1,7 @@
 using CodeKitchen.Application.Abstractions.Platform;
 using CodeKitchen.Application.UseCases.Kitchens;
 using CodeKitchen.Contracts.Api;
+using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Common;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Orders;
@@ -401,7 +402,7 @@ public class BenchManagementTests : HostingTestBase
         var benchPath = detail.Bench!.Path;
 
         await session.Orders.FinishAsync(new FinishOrderRequest(detail.Number, FinishDisposition.Served));
-        var removed = await session.Benches.RemoveAsync(detail.Bench.Number);
+        var removed = await session.Benches.RemoveAsync(new BenchRemovalRequest(detail.Bench.Number, false));
         Assert.True(removed.IsSuccess, removed.Error?.Message);
         Assert.False(Directory.Exists(benchPath));
 

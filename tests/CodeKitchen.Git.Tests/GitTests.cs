@@ -291,6 +291,17 @@ public class GitMutationTests : GitTestBase
     }
 
     [Fact]
+    public async Task Fetch_UnknownRemote_FailsWithStderr()
+    {
+        await InitializeRepositoryAsync();
+
+        var fetch = await Branches.FetchAsync("missing", "main");
+
+        Assert.False(fetch.Success);
+        Assert.False(string.IsNullOrWhiteSpace(fetch.StandardError));
+    }
+
+    [Fact]
     public async Task DiscardChanges_ResetsWorkingTree()
     {
         await InitializeRepositoryAsync();

@@ -4,6 +4,7 @@ using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
 using CodeKitchen.Application.Abstractions.Platform;
 using CodeKitchen.Application.Domain.Benches;
+using CodeKitchen.Application.Domain.Kitchens;
 using CodeKitchen.Application.Domain.Operations;
 using CodeKitchen.Application.Mapping;
 using CodeKitchen.Application.UseCases.Kitchens;
@@ -26,23 +27,26 @@ public sealed class RemoveBenchHandler(
     IGitMutationGate mutationGate,
     KitchenContext context)
 {
-    public async Task<Result> ExecuteAsync(long benchNumber)
+    public async Task<Result> ExecuteAsync(BenchRemovalRequest request)
     {
         using var gate = await mutationGate.EnterAsync(CancellationToken.None);
         var ct = CancellationToken.None;
 
+        KitchenSetup setup;
         Bench? bench;
         await using (var read = await unitOfWorkFactory.BeginAsync(true, ct))
         {
-            if (await read.Kitchen.GetSetupAsync(ct) is null)
+            var loadedSetup = await read.Kitchen.GetSetupAsync(ct);
+            if (loadedSetup is null)
             {
                 return Result.Fail(KitchenErrorCode.SetupRequired, "Finish kitchen setup first.");
             }
 
-            bench = await read.Benches.GetAsync(benchNumber, ct);
+            setup = loadedSetup;
+            bench = await read.Benches.GetAsync(request.BenchNumber, ct);
             if (bench is null)
             {
-                return Result.Fail(KitchenErrorCode.BenchMissing, $"Bench {benchNumber:D2} does not exist.");
+                return Result.Fail(KitchenErrorCode.BenchMissing, $"Bench {request.BenchNumber:D2} does not exist.");
             }
         }
 
@@ -56,7 +60,7 @@ public sealed class RemoveBenchHandler(
                 "Serve or abandon the order before removing the bench.");
         }
 
-        var benchRoot = fileSystem.CanonicalizePath(pathLayout.BenchRoot(context.KitchenId, null));
+        var benchRoot = fileSystem.CanonicalizePath(pathLayout.BenchRoot(context.KitchenId, setup.BenchRoot));
         var canonicalBenchPath = fileSystem.CanonicalizePath(benchPath);
         if (!fileSystem.IsPathUnder(canonicalBenchPath, benchRoot))
         {
@@ -95,20 +99,25 @@ public sealed class RemoveBenchHandler(
                         operation.Id));
             }
 
-            var removed = await worktrees.RemoveAsync(benchPath, force: false);
+            var removed = await worktrees.RemoveAsync(benchPath, request.Force);
+            await journal.AppendAsync(operation, $"# git: {removed.DisplayCommandLine}", ct);
             if (!removed.Success)
             {
+                await journal.AppendAsync(
+                    operation,
+                    string.IsNullOrWhiteSpace(removed.StandardError) ? removed.StandardOutput : removed.StandardError,
+                    ct);
                 return await FailAsync(
                     operation,
                     new KitchenError(
                         KitchenErrorCode.OperationFailed,
                         $"Could not remove bench {bench.Number:D2}.",
                         string.IsNullOrWhiteSpace(removed.StandardError) ? removed.StandardOutput : removed.StandardError,
-                        "Commit or discard the bench changes first.",
+                        request.Force
+                            ? "Resolve the git error, then retry."
+                            : "Commit or discard the bench changes first, or use force removal.",
                         operation.Id));
             }
-
-            await journal.AppendAsync(operation, $"# removed worktree: {removed.DisplayCommandLine}", ct);
         }
         else
         {

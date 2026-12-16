@@ -26,13 +26,33 @@ public sealed class WorkspaceLauncher(IProcessStarter processStarter, IAppSettin
 
         if (target == WorkspaceTarget.Editor)
         {
-            return Start(
-                new ProcessStartRequest("code", [path], path),
-                "No editor was found.",
-                "Install VS Code or make the 'code' command available on PATH.");
+            return await OpenEditorAsync(path, ct);
         }
 
         return Start(GetFileManagerRequest(path), "No file manager was found.", null);
+    }
+
+    private async Task<Result> OpenEditorAsync(string path, CancellationToken ct)
+    {
+        var settingsResult = await appSettings.GetAsync(ct);
+        if (!settingsResult.IsSuccess)
+        {
+            return Result.Fail(settingsResult.Error!);
+        }
+
+        var configuredCommand = settingsResult.Value!.EditorCommand?.Trim();
+        if (!string.IsNullOrWhiteSpace(configuredCommand))
+        {
+            return Start(
+                new ProcessStartRequest(configuredCommand, [path], path),
+                "Could not launch the configured editor.",
+                "Check the editor command in Settings.");
+        }
+
+        return Start(
+            new ProcessStartRequest("code", [path], path),
+            "No editor was found.",
+            "Install VS Code or set an editor command in Settings.");
     }
 
     private async Task<Result> OpenTerminalAsync(string path, CancellationToken ct)

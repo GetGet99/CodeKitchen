@@ -21,11 +21,6 @@ public sealed class BaseRefResolver(IGitProbe probe, IGitBranches branches)
             var branch = candidate[(separator + 1)..];
             if (remotes.Contains(remote, StringComparer.Ordinal))
             {
-                if (await probe.RemoteTrackingRefExistsAsync(candidate, ct))
-                {
-                    return Result<string>.Ok(candidate);
-                }
-
                 var fetch = await branches.FetchAsync(remote, branch);
                 if (await probe.RemoteTrackingRefExistsAsync(candidate, ct))
                 {

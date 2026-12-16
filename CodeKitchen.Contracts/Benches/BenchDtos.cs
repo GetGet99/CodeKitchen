@@ -35,3 +35,5 @@ public sealed record BenchList(
 public sealed record BenchRemovalReport(IReadOnlyList<BenchRemovalResult> Results);
 
 public sealed record BenchRemovalResult(long BenchNumber, bool Removed, Common.KitchenError? Error);
+
+public sealed record BenchRemovalRequest(long BenchNumber, bool Force);

@@ -4,8 +4,10 @@ using CodeKitchen.Application.Domain.Benches;
 using CodeKitchen.Application.Domain.Kitchens;
 using CodeKitchen.Application.Domain.Operations;
 using CodeKitchen.Application.Domain.Orders;
+using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Orders;
 using CodeKitchen.Storage.Sqlite;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace CodeKitchen.Storage.Tests;
@@ -18,11 +20,11 @@ public class StorageTestBase : IDisposable
         Directory.CreateDirectory(Root);
         KitchenDbPath = Path.Combine(Root, "kitchen.db");
 
-        var layout = new TestPathLayout(Path.Combine(Root, "global.db"));
-        new SqliteSchemaMigrator(layout.GlobalDatabasePath, "Migrations.Global", 1).Migrate();
-        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 1).Migrate();
+        PathLayout = new TestPathLayout(Path.Combine(Root, "global.db"));
+        new SqliteSchemaMigrator(PathLayout.GlobalDatabasePath, "Migrations.Global", 2).Migrate();
+        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2).Migrate();
         Factory = new SqliteUnitOfWorkFactory(KitchenDbPath);
-        Registry = new SqliteKitchenRegistry(layout);
+        Registry = new SqliteKitchenRegistry(PathLayout);
     }
 
     protected string Root { get; }
@@ -32,6 +34,8 @@ public class StorageTestBase : IDisposable
     protected IUnitOfWorkFactory Factory { get; }
 
     protected IKitchenRegistry Registry { get; }
+
+    protected IKitchenPathLayout PathLayout { get; }
 
     protected async Task WriteSetupAsync(int warningLimit = 15, int maxLimit = 20)
     {
@@ -69,13 +73,82 @@ public class StorageTestBase : IDisposable
     }
 }
 
+public class AppSettingsStoreTests : StorageTestBase
+{
+    [Fact]
+    public async Task SaveAndGet_RoundTripsNullAndEmptyDistinctly()
+    {
+        var store = new SqliteAppSettingsStore(PathLayout);
+
+        await store.SaveAsync(new AppSettings(null, string.Empty), CancellationToken.None);
+        var loaded = await store.GetAsync(CancellationToken.None);
+        Assert.Null(loaded.EditorCommand);
+        Assert.Equal(string.Empty, loaded.TerminalCommand);
+
+        await store.SaveAsync(new AppSettings("code", null), CancellationToken.None);
+        loaded = await store.GetAsync(CancellationToken.None);
+        Assert.Equal("code", loaded.EditorCommand);
+        Assert.Null(loaded.TerminalCommand);
+    }
+}
+
+public class ConnectionTests : StorageTestBase
+{
+    [Fact]
+    public void Open_EnablesWalAndBusyTimeout()
+    {
+        using var connection = SqliteConnectionFactory.Open(KitchenDbPath);
+
+        Assert.Equal("wal", Scalar(connection, "PRAGMA journal_mode;"));
+        Assert.Equal("5000", Scalar(connection, "PRAGMA busy_timeout;"));
+        Assert.Equal("1", Scalar(connection, "PRAGMA foreign_keys;"));
+    }
+
+    [Fact]
+    public async Task ReaderCanQueryWhileWriterHoldsTransaction()
+    {
+        await WriteSetupAsync();
+        using var writer = SqliteConnectionFactory.Open(KitchenDbPath);
+        using var reader = SqliteConnectionFactory.Open(KitchenDbPath);
+        using var transaction = writer.BeginTransaction();
+        using (var insert = writer.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO orders (title, status, created_at, updated_at)
+                VALUES ('Concurrent', 'Planned', 0, 0);
+                """;
+            insert.ExecuteNonQuery();
+        }
+
+        using var count = reader.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM orders;";
+        var read = Task.Run(() => (long)count.ExecuteScalar()!);
+
+        Assert.Equal(0L, await read.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        transaction.Commit();
+
+        using var after = reader.CreateCommand();
+        after.CommandText = "SELECT COUNT(*) FROM orders;";
+        Assert.Equal(1L, (long)after.ExecuteScalar()!);
+    }
+
+    private static string? Scalar(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar()?.ToString();
+    }
+}
+
 public class MigrationTests : StorageTestBase
 {
     [Fact]
     public void KitchenMigrations_ApplyFromEmptyDatabase_AndIdempotent()
     {
-        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 1).Migrate();
-        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 1).Migrate();
+        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2).Migrate();
+        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2).Migrate();
         Assert.True(File.Exists(KitchenDbPath));
     }
 
@@ -89,7 +162,7 @@ public class MigrationTests : StorageTestBase
     [Fact]
     public void RefusesNewerSchema()
     {
-        var migrator = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 1);
+        var migrator = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2);
         migrator.Migrate();
 
         using var connection = SqliteConnectionFactory.Open(KitchenDbPath);
@@ -97,7 +170,7 @@ public class MigrationTests : StorageTestBase
         command.CommandText = "INSERT INTO schema_migrations (version, applied_at) VALUES (99, 0);";
         command.ExecuteNonQuery();
 
-        var newer = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 1);
+        var newer = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2);
         Assert.Throws<InvalidOperationException>(() => newer.Migrate());
     }
 }
@@ -167,7 +240,7 @@ public class OrderRepositoryTests : StorageTestBase
         {
             var order = Order.CreatePlanned("Task A", now).Value!;
             var id = await uow.Orders.InsertAsync(order, CancellationToken.None);
-            order = Order.Rehydrate(id, order.Title, OrderStatus.Planned, "codekitchen/001-task-a", "main", now, now, null, null);
+            order = Order.Rehydrate(id, order.Title, OrderStatus.Planned, "codekitchen/001-task-a", "main", now, now, null, null, null);
             await uow.Orders.UpdateAsync(order, CancellationToken.None);
             await uow.CommitAsync(CancellationToken.None);
         }
@@ -176,7 +249,7 @@ public class OrderRepositoryTests : StorageTestBase
         {
             var order = Order.CreatePlanned("Task B", now).Value!;
             var id = await uow.Orders.InsertAsync(order, CancellationToken.None);
-            order = Order.Rehydrate(id, order.Title, OrderStatus.Planned, "codekitchen/001-task-a", "main", now, now, null, null);
+            order = Order.Rehydrate(id, order.Title, OrderStatus.Planned, "codekitchen/001-task-a", "main", now, now, null, null, null);
             await Assert.ThrowsAnyAsync<Exception>(async () =>
             {
                 await uow.Orders.UpdateAsync(order, CancellationToken.None);

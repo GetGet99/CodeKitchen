@@ -83,10 +83,12 @@ public partial class BenchesState
         }
     }
 
-    public async Task<bool> RemoveAsync(long benchNumber)
+    public async Task<bool> RemoveAsync(long benchNumber, bool force)
     {
         ActionError = null;
-        var ok = await _feed.RunAsync($"Removing bench {benchNumber:D2}", () => _benches.RemoveAsync(benchNumber));
+        var ok = await _feed.RunAsync(
+            force ? $"Force removing bench {benchNumber:D2}" : $"Removing bench {benchNumber:D2}",
+            () => _benches.RemoveAsync(new BenchRemovalRequest(benchNumber, force)));
         if (!ok)
         {
             ActionError = _feed.ErrorMessage;
@@ -95,6 +97,19 @@ public partial class BenchesState
 
         await LoadAsync(CancellationToken.None);
         return true;
+    }
+
+    public async Task<bool> RemoveWithConfirmationAsync(
+        BenchInfo bench,
+        Func<BenchRemovalPrompt, Task<bool>> confirm)
+    {
+        var prompt = BenchRemovalPrompt.For(bench);
+        if (!await confirm(prompt))
+        {
+            return false;
+        }
+
+        return await RemoveAsync(bench.Number, prompt.Force);
     }
 
     public async Task<bool> ReleaseOwnershipAsync(long benchNumber)

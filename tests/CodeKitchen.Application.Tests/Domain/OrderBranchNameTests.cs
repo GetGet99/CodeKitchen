@@ -18,7 +18,11 @@ public class OrderBranchNameTests
 
     [Fact]
     public void Generate_DropsLookalikeUnicodeCharacters() =>
-        Assert.Equal("codekitchen/014", Generate(14, "հеⅼⅼо ԝо𝗋ⅼd"));
+        Assert.Equal("codekitchen/014", Generate(14, "հеⅼⅼо ԝо𝗋ⅼ"));
+
+    [Fact]
+    public void Generate_KeepsAsciiRemainderOfMixedToken() =>
+        Assert.Equal("codekitchen/017-fix-caf-bug", Generate(17, "Fix café bug"));
 
     [Fact]
     public void Generate_DropsNonLatinScripts() =>

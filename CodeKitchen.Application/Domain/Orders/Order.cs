@@ -14,7 +14,8 @@ public sealed class Order
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
         DateTimeOffset? startedAt,
-        DateTimeOffset? finishedAt)
+        DateTimeOffset? finishedAt,
+        string? diagnostic)
     {
         Number = number;
         Title = title;
@@ -25,6 +26,7 @@ public sealed class Order
         UpdatedAt = updatedAt;
         StartedAt = startedAt;
         FinishedAt = finishedAt;
+        Diagnostic = diagnostic;
     }
 
     public long Number { get; internal set; }
@@ -45,6 +47,8 @@ public sealed class Order
 
     public DateTimeOffset? FinishedAt { get; private set; }
 
+    public string? Diagnostic { get; private set; }
+
     public static Result<Order> CreatePlanned(string title, DateTimeOffset now)
     {
         var normalized = title.Trim();
@@ -58,7 +62,7 @@ public sealed class Order
             return Result<Order>.Fail(KitchenErrorCode.InvalidOrderState, "Order title must be a single line.");
         }
 
-        return Result<Order>.Ok(new Order(0, normalized, OrderStatus.Planned, null, null, now, now, null, null));
+        return Result<Order>.Ok(new Order(0, normalized, OrderStatus.Planned, null, null, now, now, null, null, null));
     }
 
     public static Order Rehydrate(
@@ -70,8 +74,9 @@ public sealed class Order
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
         DateTimeOffset? startedAt,
-        DateTimeOffset? finishedAt) =>
-        new(number, title, status, branchName, baseRef, createdAt, updatedAt, startedAt, finishedAt);
+        DateTimeOffset? finishedAt,
+        string? diagnostic) =>
+        new(number, title, status, branchName, baseRef, createdAt, updatedAt, startedAt, finishedAt, diagnostic);
 
     public Result RecordReservation(string branchName, string baseRef, DateTimeOffset now)
     {
@@ -120,5 +125,10 @@ public sealed class Order
         FinishedAt = now;
         UpdatedAt = now;
         return Result.Ok();
+    }
+
+    public void SetDiagnostic(string? diagnostic)
+    {
+        Diagnostic = string.IsNullOrWhiteSpace(diagnostic) ? null : diagnostic;
     }
 }

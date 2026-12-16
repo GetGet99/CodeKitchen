@@ -105,8 +105,8 @@ internal sealed class OrderRepository(SqliteConnection connection, SqliteTransac
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO orders (title, status, branch_name, base_ref, created_at, updated_at, started_at, finished_at)
-            VALUES ($title, $status, $branchName, $baseRef, $createdAt, $updatedAt, $startedAt, $finishedAt);
+            INSERT INTO orders (title, status, branch_name, base_ref, created_at, updated_at, started_at, finished_at, diagnostic)
+            VALUES ($title, $status, $branchName, $baseRef, $createdAt, $updatedAt, $startedAt, $finishedAt, $diagnostic);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$title", order.Title);
@@ -117,6 +117,7 @@ internal sealed class OrderRepository(SqliteConnection connection, SqliteTransac
         command.Parameters.AddWithValue("$updatedAt", SqlColumns.ToUnixMs(order.UpdatedAt));
         command.Parameters.AddWithValue("$startedAt", order.StartedAt is { } started ? SqlColumns.ToUnixMs(started) : DBNull.Value);
         command.Parameters.AddWithValue("$finishedAt", order.FinishedAt is { } finished ? SqlColumns.ToUnixMs(finished) : DBNull.Value);
+        command.Parameters.AddWithValue("$diagnostic", (object?)order.Diagnostic ?? DBNull.Value);
         var id = (long)command.ExecuteScalar()!;
         return Task.FromResult(id);
     }
@@ -128,7 +129,8 @@ internal sealed class OrderRepository(SqliteConnection connection, SqliteTransac
         command.CommandText = """
             UPDATE orders
             SET title = $title, status = $status, branch_name = $branchName, base_ref = $baseRef,
-                updated_at = $updatedAt, started_at = $startedAt, finished_at = $finishedAt
+                updated_at = $updatedAt, started_at = $startedAt, finished_at = $finishedAt,
+                diagnostic = $diagnostic
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$id", order.Number);
@@ -139,12 +141,13 @@ internal sealed class OrderRepository(SqliteConnection connection, SqliteTransac
         command.Parameters.AddWithValue("$updatedAt", SqlColumns.ToUnixMs(order.UpdatedAt));
         command.Parameters.AddWithValue("$startedAt", order.StartedAt is { } started ? SqlColumns.ToUnixMs(started) : DBNull.Value);
         command.Parameters.AddWithValue("$finishedAt", order.FinishedAt is { } finished ? SqlColumns.ToUnixMs(finished) : DBNull.Value);
+        command.Parameters.AddWithValue("$diagnostic", (object?)order.Diagnostic ?? DBNull.Value);
         command.ExecuteNonQuery();
         return Task.CompletedTask;
     }
 
     private const string SelectColumns = """
-        id, title, status, branch_name, base_ref, created_at, updated_at, started_at, finished_at
+        id, title, status, branch_name, base_ref, created_at, updated_at, started_at, finished_at, diagnostic
         """;
 
     private static Task<Order?> Read(
@@ -182,6 +185,7 @@ internal sealed class OrderRepository(SqliteConnection connection, SqliteTransac
             SqlColumns.FromUnixMs(reader.GetInt64(5)),
             SqlColumns.FromUnixMs(reader.GetInt64(6)),
             reader.IsDBNull(7) ? null : SqlColumns.FromUnixMs(reader.GetInt64(7)),
-            reader.IsDBNull(8) ? null : SqlColumns.FromUnixMs(reader.GetInt64(8)));
+            reader.IsDBNull(8) ? null : SqlColumns.FromUnixMs(reader.GetInt64(8)),
+            reader.IsDBNull(9) ? null : reader.GetString(9));
     }
 }

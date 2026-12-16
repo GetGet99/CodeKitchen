@@ -33,7 +33,7 @@ public sealed class KitchenInstanceCoordinator(
                     null));
         }
 
-        var lease = new KitchenInstanceLease(stream, pathLayout.ActivationEndpointPath(kitchenId));
+        var lease = new KitchenInstanceLease(stream, kitchenId, pathLayout.ActivationEndpointPath(kitchenId));
         await lease.StartAsync(ct);
         return new KitchenInstanceAcquisition(KitchenInstanceStatus.Acquired, lease, null);
     }
@@ -95,6 +95,7 @@ public sealed class KitchenInstanceCoordinator(
 
     private sealed class KitchenInstanceLease(
         FileStream lockStream,
+        long kitchenId,
         string endpointPath) : IKitchenInstanceLease
     {
         private System.Net.Sockets.Socket? _listener;
@@ -102,7 +103,7 @@ public sealed class KitchenInstanceCoordinator(
         private Task? _acceptLoop;
         private bool _disposed;
 
-        public long KitchenId { get; } = 0;
+        public long KitchenId { get; } = kitchenId;
 
         public IAsyncEnumerable<KitchenActivationRequest> ReadActivationRequestsAsync(CancellationToken ct) =>
             _requests.Reader.ReadAllAsync(ct);

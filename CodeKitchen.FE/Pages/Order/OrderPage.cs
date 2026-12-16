@@ -30,6 +30,8 @@ namespace CodeKitchen.FE.Pages.Order;
                                Text=`$"Branch: {state.Detail?.BranchName}"` Foreground=`theme.SecondaryText.Value` />
                     <TextBlock Visibility=`Vis(state.Detail?.BaseRef is not null)`
                                Text=`$"Base: {state.Detail?.BaseRef}"` Foreground=`theme.SecondaryText.Value` />
+                    <InlineError Message=`state.Detail?.Diagnostic ?? ""`
+                                 Visibility=`Vis(state.Detail?.Diagnostic is not null)` />
                     <InlineError Message=`state.ActionError ?? ""` Visibility=`Vis(state.ActionError is not null)` />
                     <StackPanel Visibility=`Vis(state.Detail?.Status == OrderStatus.Active)`
                                 Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`

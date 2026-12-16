@@ -7,7 +7,7 @@ public static class SqliteConnectionFactory
     public static SqliteConnection Open(string databasePath)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        var connection = new SqliteConnection($"Data Source={databasePath};Cache=Shared;Default Timeout=10");
+        var connection = new SqliteConnection($"Data Source={databasePath};Default Timeout=10");
         connection.Open();
         using var pragmas = connection.CreateCommand();
         pragmas.CommandText = """

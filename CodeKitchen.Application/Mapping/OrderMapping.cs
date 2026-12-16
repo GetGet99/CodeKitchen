@@ -34,7 +34,8 @@ public static class OrderMapping
             bench is null ? null : BenchMapping.ToRef(bench),
             order.CreatedAt,
             order.StartedAt,
-            order.FinishedAt);
+            order.FinishedAt,
+            order.Diagnostic);
 
     public static OrderDetail ToDetail(Order order, Bench? bench) =>
         new(
@@ -46,5 +47,6 @@ public static class OrderMapping
             bench is null ? null : BenchMapping.ToInfo(bench),
             order.CreatedAt,
             order.StartedAt,
-            order.FinishedAt);
+            order.FinishedAt,
+            order.Diagnostic);
 }

@@ -9,7 +9,7 @@ public interface IBenchApi
 
     Task<Result<BenchInfo>> RecheckAsync(long benchNumber, CancellationToken ct);
 
-    Task<Result> RemoveAsync(long benchNumber);
+    Task<Result> RemoveAsync(BenchRemovalRequest request);
 
     Task<Result> ReleaseOwnershipAsync(long benchNumber);
 

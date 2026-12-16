@@ -1,4 +1,5 @@
 using CodeKitchen.FE;
+using CodeKitchen.FE.Features.Benches.Forms;
 using CodeKitchen.FE.State;
 
 namespace CodeKitchen.FE.Pages.Benches;
@@ -110,26 +111,34 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
     private Task OpenWorkspaceAsync(BenchRef bench, WorkspaceTarget target) =>
         state.OpenBenchAsync(bench, target);
 
-    private async Task RequestRemovalAsync(long number)
+    private async Task RequestRemovalAsync(BenchInfo bench)
     {
+        var removed = await state.RemoveWithConfirmationAsync(bench, prompt => ConfirmRemovalAsync(prompt));
+        if (removed)
+        {
+            toasts.Add($"Bench {bench.Number:D2} removed.");
+        }
+    }
+
+    private async Task<bool> ConfirmRemovalAsync(BenchRemovalPrompt prompt)
+    {
+        var form = new BenchRemovalForm(prompt);
         var dialog = new ContentDialog
         {
-            Title = "Delete bench",
-            Content = new TextBlock
-            {
-                Text = $"Remove bench {number:D2} and its worktree?",
-                TextWrapping = TextWrapping.Wrap
-            },
-            PrimaryButtonText = "Delete",
+            Title = prompt.Title,
+            Content = form.MarkupNode,
+            PrimaryButtonText = prompt.PrimaryText,
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close
         };
-        if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
+        AutomationProperties.SetAutomationId(dialog, $"BenchDeleteDialog_{prompt.BenchNumber}");
+        try
         {
-            if (await state.RemoveAsync(number))
-            {
-                toasts.Add($"Bench {number:D2} removed.");
-            }
+            return await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            form.DisposeEffects();
         }
     }
 

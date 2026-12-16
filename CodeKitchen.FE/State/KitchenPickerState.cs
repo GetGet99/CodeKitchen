@@ -6,6 +6,7 @@ namespace CodeKitchen.FE.State;
     `IReadOnlyList<RecentKitchen>` Recents = `Array.Empty<RecentKitchen>()`;
     bool IsOpening;
     string? OpenError;
+    string? OpenNotice;
     """)]
 public partial class KitchenPickerState
 {
@@ -57,6 +58,7 @@ public partial class KitchenPickerState
 
         IsOpening = true;
         OpenError = null;
+        OpenNotice = null;
         try
         {
             var opened = await _openFolder(folderPath.Trim());
@@ -65,9 +67,15 @@ public partial class KitchenPickerState
                 return true;
             }
 
+            if (opened.Status == KitchenOpenStatus.ActivatedExistingInstance)
+            {
+                OpenNotice = "CodeKitchen is already open. The existing window was focused.";
+                return true;
+            }
+
             OpenError = opened.Error is { } error
                 ? KitchenErrorFormatter.Format(error)
-                : "This kitchen is already open in another CodeKitchen window.";
+                : "The kitchen could not be opened.";
             return false;
         }
         catch (Exception ex)

@@ -11,5 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\CodeKitchen.Application\CodeKitchen.Application.csproj" />
+    <ProjectReference Include="..\..\CodeKitchen.Platform\CodeKitchen.Platform.csproj" />
+    <ProjectReference Include="..\..\CodeKitchen.Storage.Sqlite\CodeKitchen.Storage.Sqlite.csproj" />
   </ItemGroup>
 </Project>
