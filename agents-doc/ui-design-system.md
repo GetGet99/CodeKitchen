@@ -39,4 +39,5 @@ Uno/WinUI controls.
 - Use awaited, window-bound `ContentDialog`s for forms and confirmations. Keep form content in typed
   QuickMarkup components.
 - Reset drafts when opening a form and keep the draft when validation fails.
-- Confirm destructive actions with Cancel/Close as the default button.
+- Destructive confirmations put Cancel in the left `SecondaryButtonText` slot and the action in the
+  right `PrimaryButtonText` slot. Set `DefaultButton=Secondary` so Enter cancels.

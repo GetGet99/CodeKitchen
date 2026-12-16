@@ -128,8 +128,8 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
             Title = prompt.Title,
             Content = form.MarkupNode,
             PrimaryButtonText = prompt.PrimaryText,
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close
+            SecondaryButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Secondary
         };
         AutomationProperties.SetAutomationId(dialog, $"BenchDeleteDialog_{prompt.BenchNumber}");
         try
@@ -153,8 +153,8 @@ public sealed partial class BenchesPage : IQuickMarkupComponent<UIElement>
                 TextWrapping = TextWrapping.Wrap
             },
             PrimaryButtonText = "Release ownership",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close
+            SecondaryButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Secondary
         };
         if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
         {

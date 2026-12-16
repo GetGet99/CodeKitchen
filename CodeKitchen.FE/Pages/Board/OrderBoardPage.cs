@@ -211,8 +211,8 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
                 TextWrapping = TextWrapping.Wrap
             },
             PrimaryButtonText = "Discard and abandon",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close
+            SecondaryButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Secondary
         };
         if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
         {

@@ -348,7 +348,8 @@ page requests setup navigation through the shell.
 - Do not add automation IDs to decorative elements unless tests need to locate a stable screen
   anchor.
 - Do not nest interactive controls.
-- Dialogs use the owning window's dialog helper. Destructive dialogs default to Cancel/Close.
+- Dialogs use the owning window's dialog helper. Destructive confirmations put Cancel in the left
+  secondary slot, the action in the right primary slot, and default to Cancel so Enter cancels.
 
 ## Testing and verification
 

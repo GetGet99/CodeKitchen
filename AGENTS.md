@@ -162,8 +162,9 @@ contracts. These rules are the non-negotiable subset:
 - Use awaited `ContentDialog`s for modal forms and confirmations instead of page-tree overlays, so
   platform dismissal and focus behavior stay native. Put form content in typed QuickMarkup components.
 - Pass a window-bound dialog helper explicitly; it sets `XamlRoot` before `ShowAsync`.
-- Close dialogs before long operations and use the operation feed for progress. Set
-  `DefaultButton=Close` for destructive confirmations so Enter cancels.
+- Close dialogs before long operations and use the operation feed for progress. In destructive
+  confirmations, place Cancel in `SecondaryButtonText`, the destructive action in
+  `PrimaryButtonText`, and set `DefaultButton=Secondary` so Enter cancels.
 - No blanket "refresh all". Mutations return the affected DTO; events trigger targeted reloads.
 - `null` means absent; do not use `""` for a missing value.
 
