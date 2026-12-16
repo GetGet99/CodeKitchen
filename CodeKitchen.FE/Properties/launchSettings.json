@@ -4,9 +4,7 @@
       "commandName": "Project",
       "compatibleTargetFramework": "desktop",
       "environmentVariables": {
-        "CODEKITCHEN_HOME": "/mnt/LinuxProgramData/tmp/opencode/codekitchen-contentdialog/home",
-        "DISPLAY": ":0",
-        "XAUTHORITY": "/run/user/1000/xauth_FdlkEa"
+        "CODEKITCHEN_HOME": "/mnt/LinuxProgramData/tmp/opencode/codekitchen-contentdialog/home"
       }
     },
     "CodeKitchen (Desktop WSL2)": {
