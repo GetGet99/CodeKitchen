@@ -104,86 +104,12 @@ Setup MUST validate existence of the default branch. A remote default follows th
 #### Kitchen manager
 
 Navigation is placed on the left. Page on the right
-```
-Order Board # All waiting and cooking orders, create new order in this page
----
-# active orders
-#012 Authentication
-- Chat Session 1
-- Chat Session 2
-- Chat Session 3
-- ...
-#015 Navigation
-- ...
-#016 Dark mode
-- ...
----
-Logbook # Finished orders
----
-Benches # Manage benches
-Settings
-```
 
 Sidebar does not include paused orders and finished orders.
 
 #### Order Board
 
 Order board represents a "Home" that user will usually return to so that they can manage.
-
-```
-[Order] [Order] [Order]
-[Order] [Order] [Order]
-[Order] [Order]
-[Button: new order button] # always align left
-```
-Planned Order
-```
-┌──────────────────────────────────────────────┐
-│ #012 ○ Planned                        │
-│ Implement user authentication           │
-│                                         │
-│                                              │
-│ We would like to support authentication with password... │
-│                                              │
-│                      [(Play button) Start][v] │
-└──────────────────────────────────────────────┘
-```
-Active Order
-```
-┌──────────────────────────────────────────────┐
-│ [spinner] #012 ● Active • Bench 01          │
-│ [       ] # Implement user authentication    │
-│                                              │
-│ ⎇ codekitchen/012-implement-user-authentication │
-│                                              │
-│ We would like to support authentication with password... │
-│                                              │
-│ Sessions                                     │
-│  [checkmark] Initial implementation          │
-│  [spinner] Fix token refresh                 │
-│  [spinner] Investigate session expiry        │
-│                                              │
-│ [Bench Commands]         [Review changes][v] │
-└──────────────────────────────────────────────┘
-```
-Paused Order
-```
-┌──────────────────────────────────────────────┐
-│ [ pause ] #012 ○ Paused • Bench 01          │
-│ [ icon  ] # Implement user authentication    │
-│                                              │
-│ ⎇ codekitchen/012-implement-user-authentication │
-│                                              │
-│ We would like to support authentication with password... │
-│                                              │
-│ Sessions                                     │
-│  [checkmark] Initial implementation          │
-│  [pause] Fix token refresh                   │
-│  [pause] Investigate session expiry          │
-│                                              │
-│ [Bench Commands]      [(Play button) Resume] │
-└──────────────────────────────────────────────┘
-```
 
 - The order title should be big, branch and top metadata can be small/subtitle
 - Status after the order number is the order status
@@ -225,30 +151,6 @@ Validate that branch exists if it is local branch. If base branch is a remote br
 
 #### Order page
 
-```
-#012 ● Active • Bench 01
-
-# Implement user authentication
-
-Description
-> We would like to support authentication with password.
-> 
-> Need to make it secure and make sure to refresh token.
-> Timeout is after 6 hours.
-
-Implementing Branch: codekitchen/012-implement-user-authentication
-
-Sessions
-┌──────────────────────────────────────────────┐
-│ ● Initial implementation                 │
-└──────────────────────────────────────────────┘
-┌──────────────────────────────────────────────┐
-│ [spinner] Fix token refresh              │
-└──────────────────────────────────────────────┘
-┌──────────────────────────────────────────────┐
-│ [spinner] Investigate session expiry     │
-└──────────────────────────────────────────────┘
-```
 Session state is similar to the previous one:
 - `?`: at least a session has a question
 - key icon: at least a session has a permission request
@@ -259,18 +161,6 @@ Session state is similar to the previous one:
 Cards hitbox is basically entire card, navigate to the chat session
 
 #### Benches page
-
-```
-┌──────────────────────────────────────────────┐
-│ Kitchen Benches                               │
-├──────────────────────────────────────────────┤
-│ Bench 01    Occupied    Order #012           ⋮ │
-│ Bench 02    Occupied    Order #015           ⋮ │
-│ Bench 03    Available                        ⋮ │
-│ Bench 04    Available                        ⋮ │
-│ [Remove all unused benches]                    │
-└──────────────────────────────────────────────┘
-```
 
 `⋮` Manage benches action,
 
@@ -284,17 +174,6 @@ for occupied bench
 #### Logbook
 
 Logbook shows the list of finished orders.
-
-```
-┌────────────────────────────────────────┐
-│ Logbook [Clean up unused branches] │
-├────────────────────────────────────────┤
-│ #001    Served                   ⋮ │
-│ #002    Served                   ⋮ │
-│ #003    Abandoned                ⋮ │
-│ #004    Abandoned                ⋮ │
-└────────────────────────────────────────┘
-```
 
 `⋮` Manage order
 
@@ -561,51 +440,11 @@ Out of scope of v0:
 - Scheduled cleanup prompt
 - `mr`/`mr-diff` integration
 
-```
-Order Board # All waiting and cooking orders, create new order in this page
----
-# active orders
-#012 Authentication
-#015 Navigation
-#016 Dark mode
----
-Logbook # Finished orders
----
-Benches # Manage benches
-```
 
-```
-┌──────────────────────────────────────────────┐
-│ #012 ● Active • Bench 01                   │
-│ Implement user authentication                │
-│                                              │
-│ ⎇ codekitchen/012-implement-user-authentication │
-│                                              │
-│ [Bench Commands]         [Mark as served][v] │
-└──────────────────────────────────────────────┘
-```
 
 Before git review changes are implemented: the button dropdown option only have "[trash] Abandon" option.
 
-```
-#012 ● Active • Bench 01
 
-# Implement user authentication
-
-Implementing Branch: codekitchen/012-implement-user-authentication
-```
-
-```
-┌──────────────────────────────────────────────┐
-│ Kitchen Benches                               │
-├──────────────────────────────────────────────┤
-│ Bench 01    Occupied    Order #012           ⋮ │
-│ Bench 02    Occupied    Order #015           ⋮ │
-│ Bench 03    Available                        ⋮ │
-│ Bench 04    Available                        ⋮ │
-│ [Remove all unused benches]                    │
-└──────────────────────────────────────────────┘
-```
 
 ## v0.1
 

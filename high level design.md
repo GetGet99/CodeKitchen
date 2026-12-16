@@ -1750,24 +1750,6 @@ editor/terminal commands through `IAppSettingsApi`. The application revalidates 
 Changing the bench root does not move existing benches. Settings changes do not run the setup script;
 it takes effect on the next bench activation.
 
-### 11.9 Visual design: Fluent first
-
-The UI uses native WinUI/Fluent controls and their platform-aware default behavior. `KitchenTheme`
-provides semantic theme brushes; `KitchenMetrics` names recurring dimensions and typography roles.
-Information-surface backgrounds and strokes are reserved for non-interactive content.
-
-- Use native `NavigationView`, `SplitButton`, `ContentDialog`, `ProgressRing`, `MenuFlyout`, and
-  list controls where they fit the task.
-- Support light, dark, and high-contrast modes. Never assume a fixed foreground or background.
-- Use built-in `FontIcon`/`SymbolIcon` glyphs instead of image assets for actions and status.
-- Prefer auto/star sizing and wrapping over fixed page-wide widths. Repeated card widths are bounded
-  by named metrics.
-- Use built-in motion. Every action has an automation ID, keyboard access, and visible focus.
-- Status is conveyed with text or a glyph as well as semantic color.
-
-These rules apply equally inside QuickMarkup markup; a custom brush in markup is the same violation
-as one in C#.
-
 ---
 
 ## 12. Concurrency, async, and failure model
