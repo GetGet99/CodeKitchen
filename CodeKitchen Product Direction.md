@@ -310,6 +310,8 @@ Chats should be implemented by ensuring it is suitable for many providers.
 - ACP
 - OpenCode v2 API
 
+Notably, ACP is good for supporting many agents. However, OpenCode v2 API has more featuers and functionalities.
+
 ### Bench creation
 
 Default warning bench count per kitchen: 15 benches.
