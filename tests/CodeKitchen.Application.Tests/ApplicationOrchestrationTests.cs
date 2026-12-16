@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using CodeKitchen.Application.Abstractions.Events;
+using CodeKitchen.Application.Abstractions.Chat;
 using CodeKitchen.Application.Abstractions.Git;
 using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
@@ -9,10 +10,12 @@ using CodeKitchen.Application.Domain.Operations;
 using CodeKitchen.Application.Events;
 using CodeKitchen.Application.Operations;
 using CodeKitchen.Application.UseCases.Benches;
+using CodeKitchen.Application.UseCases.Chat;
 using CodeKitchen.Application.UseCases.Git;
 using CodeKitchen.Application.UseCases.Kitchens;
 using CodeKitchen.Application.UseCases.Orders;
 using CodeKitchen.Contracts.Benches;
+using CodeKitchen.Contracts.Agents;
 using CodeKitchen.Contracts.Common;
 using CodeKitchen.Contracts.Events;
 using CodeKitchen.Contracts.Git;
@@ -39,13 +42,14 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
     private RemoveBenchHandler _remove = null!;
     private ReleaseBenchOwnershipHandler _release = null!;
     private CreateOrderHandler _create = null!;
+    private TestOrderChatLifecycleGuard _chatLifecycle = null!;
 
     public async Task InitializeAsync()
     {
         Directory.CreateDirectory(_root);
         var databasePath = Path.Combine(_root, "kitchen.db");
         var layout = new TestPathLayout(_root);
-        new SqliteSchemaMigrator(databasePath, "Migrations.Kitchen", 2).Migrate();
+        new SqliteSchemaMigrator(databasePath, "Migrations.Kitchen", 3).Migrate();
         _factory = new SqliteUnitOfWorkFactory(databasePath);
 
         var now = DateTimeOffset.UtcNow;
@@ -72,6 +76,7 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
         _events = new RecordingEvents();
         var journal = new OperationJournal(new MemoryLogStore(), layout, context, _events, clock);
         var gate = new SemaphoreGitMutationGate();
+        _chatLifecycle = new TestOrderChatLifecycleGuard();
         var resolver = new BaseRefResolver(_git, _git);
         var safety = new BenchSafetyChecker(_git, layout, fileSystem, context);
 
@@ -100,7 +105,8 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
             clock,
             fileSystem,
             safety,
-            gate);
+            gate,
+            _chatLifecycle);
         _remove = new RemoveBenchHandler(
             _factory,
             _git,
@@ -138,6 +144,64 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
         Assert.Contains(_events.Published, evt => evt is BenchChanged { Change: BenchChange.Assigned });
         Assert.Single(await ListOperationsAsync());
         Assert.Equal(OperationState.Succeeded, (await ListOperationsAsync())[0].State);
+    }
+
+    [Fact]
+    public async Task ChatSessionQueries_ReturnMetadataForTheOwningOrder()
+    {
+        var orderNumber = await CreateAsync("Chat query");
+        var createdAt = DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000);
+        var capabilities = new ChatCapabilities(
+            true, false, true, true, false, false, false, false, false, false, false, false);
+        var record = new ChatSessionRecord(
+            "session-1",
+            orderNumber,
+            "profile-1",
+            "Agent snapshot",
+            "external-1",
+            "Initial title",
+            ChatSessionStatus.Idle,
+            true,
+            capabilities,
+            createdAt,
+            createdAt);
+        await using (var uow = await _factory.BeginAsync(false, CancellationToken.None))
+        {
+            await uow.ChatSessions.InsertAsync(record, CancellationToken.None);
+            await uow.CommitAsync(CancellationToken.None);
+        }
+
+        var queries = new ChatSessionQueries(_factory);
+        var listed = await queries.ListAsync(orderNumber, CancellationToken.None);
+        var loaded = await queries.GetAsync(record.Id, CancellationToken.None);
+
+        Assert.True(listed.IsSuccess, listed.Error?.Message);
+        Assert.Equal(record.Id, Assert.Single(listed.Value!).Id);
+        Assert.True(loaded.IsSuccess, loaded.Error?.Message);
+        Assert.Equal(record.AgentProfileName, loaded.Value!.AgentProfileName);
+        Assert.Equal(capabilities, loaded.Value.Capabilities);
+    }
+
+    [Fact]
+    public async Task FinishOrder_WhenChatLifecycleGuardRejects_KeepsOrderAndBenchActive()
+    {
+        var orderNumber = await CreateAsync("Chat blocks finish");
+        var started = await _start.ExecuteAsync(new StartOrderRequest(orderNumber, "main"));
+        Assert.True(started.IsSuccess, started.Error?.Message);
+        _chatLifecycle.Error = new KitchenError(
+            KitchenErrorCode.ChatLifecycleBlocked,
+            "Session #1 is still working.",
+            null,
+            "Stop or resolve the session before finishing this order.",
+            null);
+
+        var result = await _finish.ExecuteAsync(new FinishOrderRequest(orderNumber, FinishDisposition.Served));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(KitchenErrorCode.ChatLifecycleBlocked, result.Error!.Code);
+        var order = await DetailsAsync(orderNumber);
+        Assert.Equal(OrderStatus.Active, order.Status);
+        Assert.Equal(BenchState.Occupied, order.Bench!.State);
     }
 
     [Fact]
@@ -530,5 +594,21 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
 
         public Task<string?> ReadTailAsync(string logPath, int maxBytes, CancellationToken ct) =>
             Task.FromResult(_logs.GetValueOrDefault(logPath));
+    }
+    private sealed class TestOrderChatLifecycleGuard : IOrderChatLifecycleGuard
+    {
+        public KitchenError? Error { get; set; }
+
+        public Task<Result<IAsyncDisposable>> AcquireFinishGuardAsync(
+            long orderNumber,
+            CancellationToken ct) =>
+            Task.FromResult(Error is null
+                ? Result<IAsyncDisposable>.Ok(new EmptyGuard())
+                : Result<IAsyncDisposable>.Fail(Error));
+
+        private sealed class EmptyGuard : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }

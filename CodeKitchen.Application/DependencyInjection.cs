@@ -27,6 +27,7 @@ public static class DependencyInjection
         services.AddSingleton<UseCases.Orders.OrderBoardQuery>();
         services.AddSingleton<UseCases.Orders.OrderDetailsQuery>();
         services.AddSingleton<UseCases.Orders.LogbookQuery>();
+        services.AddSingleton<UseCases.Chat.ChatSessionQueries>();
         services.AddSingleton<UseCases.Benches.BenchListQuery>();
         services.AddSingleton<UseCases.Benches.RecheckBenchHandler>();
         services.AddSingleton<UseCases.Benches.RemoveBenchHandler>();

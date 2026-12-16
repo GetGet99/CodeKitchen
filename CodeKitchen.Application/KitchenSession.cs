@@ -33,7 +33,8 @@ public sealed class KitchenSession(
     IKitchenActivationApi activation,
     IWorkspaceApi workspace,
     IOperationApi operations,
-    IKitchenSetupApi setupApi)
+    IKitchenSetupApi setupApi,
+    IChatApi chatApi)
     : IKitchenSession
 {
     public IKitchenSetupApi Setup { get; } = new SetupApi(setupApi, reconcile);
@@ -51,6 +52,8 @@ public sealed class KitchenSession(
     public IWorkspaceApi Workspace { get; } = workspace;
 
     public IOperationApi Operations { get; } = operations;
+
+    public IChatApi Chat { get; } = chatApi;
 
     public IKitchenEvents Events { get; } = events;
 

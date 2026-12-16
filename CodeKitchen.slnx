@@ -17,6 +17,7 @@
   </Folder>
   <Project Path="CodeKitchen.Contracts/CodeKitchen.Contracts.csproj" />
   <Project Path="CodeKitchen.Application/CodeKitchen.Application.csproj" />
+  <Project Path="CodeKitchen.Agents/CodeKitchen.Agents.csproj" />
   <Project Path="CodeKitchen.Storage.Sqlite/CodeKitchen.Storage.Sqlite.csproj" />
   <Project Path="CodeKitchen.Git/CodeKitchen.Git.csproj" />
   <Project Path="CodeKitchen.Platform/CodeKitchen.Platform.csproj" />
@@ -30,6 +31,7 @@
     <Project Path="tests/CodeKitchen.Git.Tests/CodeKitchen.Git.Tests.csproj" />
     <Project Path="tests/CodeKitchen.Storage.Tests/CodeKitchen.Storage.Tests.csproj" />
     <Project Path="tests/CodeKitchen.Hosting.Tests/CodeKitchen.Hosting.Tests.csproj" />
+    <Project Path="tests/CodeKitchen.Agents.Tests/CodeKitchen.Agents.Tests.csproj" />
     <Project Path="tests/CodeKitchen.Architecture.Tests/CodeKitchen.Architecture.Tests.csproj" />
   </Folder>
 </Solution>

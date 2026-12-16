@@ -7,6 +7,8 @@ public interface IKitchenRuntime
 {
     IAppSettingsApi Settings { get; }
 
+    IAgentProfilesApi AgentProfiles { get; }
+
     Task<KitchenOpenResult> OpenKitchenAsync(string folderPath, CancellationToken ct);
 
     Task CloseKitchenAsync();

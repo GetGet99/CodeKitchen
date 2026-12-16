@@ -1,6 +1,12 @@
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+using CodeKitchen.Application.Abstractions.Chat;
+using CodeKitchen.Application.Abstractions.Persistence;
 using CodeKitchen.Application.Abstractions.Platform;
+using CodeKitchen.Application.UseCases.Chat;
 using CodeKitchen.Application.UseCases.Kitchens;
 using CodeKitchen.Contracts.Api;
+using CodeKitchen.Contracts.Agents;
 using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Common;
 using CodeKitchen.Contracts.Kitchens;
@@ -8,7 +14,9 @@ using CodeKitchen.Contracts.Orders;
 using CodeKitchen.Git;
 using CodeKitchen.Hosting;
 using CodeKitchen.Platform;
+using CodeKitchen.Storage.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace CodeKitchen.Hosting.Tests;
@@ -218,6 +226,366 @@ public class KitchenOpenTests : HostingTestBase
         finally
         {
             Directory.Delete(plain, recursive: true);
+        }
+    }
+}
+
+[Collection("Hosting")]
+public sealed class ChatCoordinatorTests : HostingTestBase
+{
+    [Fact]
+    public async Task FailedAgentShutdownKeepsTheBenchReservedAndCanBeRetried()
+    {
+        var kitchenSession = await OpenAndSetupAsync();
+        var activeOrder = await CreateAndStartAsync(kitchenSession, "Agent shutdown");
+        var factory = new SqliteUnitOfWorkFactory(PathLayout.KitchenDatabasePath(1));
+        var agentSession = new FakeAgentSession { FailDispose = true };
+        await using var coordinator = new ChatCoordinator(
+            factory,
+            new FakeAgentProfilesApi(),
+            new FakeAgentProvider(agentSession),
+            new SystemClock(),
+            new FileSystem(),
+            new ChatSessionQueries(factory),
+            NullLogger<ChatCoordinator>.Instance);
+        var preparation = await coordinator.PrepareSessionAsync(
+            new CreateChatSessionRequest(activeOrder.Number, "profile-1"),
+            CancellationToken.None);
+        var created = await coordinator.CreateSessionAsync(
+            preparation.Value!.PreparationId,
+            acceptRestoreWarning: false,
+            CancellationToken.None);
+        Assert.True(created.IsSuccess, created.Error?.Message);
+
+        var blocked = await coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None);
+        Assert.False(blocked.IsSuccess);
+        Assert.Equal(1, agentSession.DisposeCalls);
+        var unavailable = await coordinator.GetSessionAsync(created.Value!.Id, CancellationToken.None);
+        Assert.Equal(ChatSessionStatus.Unavailable, unavailable.Value!.Status);
+        var stillActive = await kitchenSession.Orders.GetAsync(activeOrder.Number, CancellationToken.None);
+        Assert.Equal(OrderStatus.Active, stillActive.Value!.Status);
+        Assert.NotNull(stillActive.Value.Bench);
+
+        agentSession.FailDispose = false;
+        var retry = await coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None);
+
+        Assert.True(retry.IsSuccess, retry.Error?.Message);
+        Assert.Equal(2, agentSession.DisposeCalls);
+        await retry.Value!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ListSessionsMarksDetachedWorkingSessionsInterrupted()
+    {
+        var kitchenSession = await OpenAndSetupAsync();
+        var activeOrder = await CreateAndStartAsync(kitchenSession, "Interrupted chat");
+        var factory = new SqliteUnitOfWorkFactory(PathLayout.KitchenDatabasePath(1));
+        var now = DateTimeOffset.UtcNow;
+        var record = new ChatSessionRecord(
+            "session-interrupted",
+            activeOrder.Number,
+            "profile-1",
+            "Test agent",
+            "external-session",
+            "Interrupted session",
+            ChatSessionStatus.NeedsPermission,
+            false,
+            new ChatCapabilities(true, true, true, true, false, false, true, false, false, false, false, false),
+            now,
+            now);
+        await using (var uow = await factory.BeginAsync(false, CancellationToken.None))
+        {
+            await uow.ChatSessions.InsertAsync(record, CancellationToken.None);
+            await uow.CommitAsync(CancellationToken.None);
+        }
+
+        await using var coordinator = new ChatCoordinator(
+            factory,
+            new FakeAgentProfilesApi(),
+            new FakeAgentProvider(new FakeAgentSession()),
+            new SystemClock(),
+            new FileSystem(),
+            new ChatSessionQueries(factory),
+            NullLogger<ChatCoordinator>.Instance);
+
+        var sessions = await coordinator.ListSessionsAsync(activeOrder.Number, CancellationToken.None);
+
+        Assert.True(sessions.IsSuccess, sessions.Error?.Message);
+        Assert.Equal(ChatSessionStatus.Interrupted, Assert.Single(sessions.Value!).Status);
+        var persisted = await coordinator.GetSessionAsync(record.Id, CancellationToken.None);
+        Assert.Equal(ChatSessionStatus.Interrupted, persisted.Value!.Status);
+    }
+
+    [Fact]
+    public async Task FinishGuardReconcilesDetachedWorkingSessionsBeforeCheckingActivity()
+    {
+        var kitchenSession = await OpenAndSetupAsync();
+        var activeOrder = await CreateAndStartAsync(kitchenSession, "Detached session");
+        var factory = new SqliteUnitOfWorkFactory(PathLayout.KitchenDatabasePath(1));
+        var now = DateTimeOffset.UtcNow;
+        var record = new ChatSessionRecord(
+            "session-detached",
+            activeOrder.Number,
+            "profile-1",
+            "Test agent",
+            "external-session",
+            "Detached session",
+            ChatSessionStatus.Working,
+            false,
+            new ChatCapabilities(true, true, true, true, false, false, true, false, false, false, false, false),
+            now,
+            now);
+        await using (var uow = await factory.BeginAsync(false, CancellationToken.None))
+        {
+            await uow.ChatSessions.InsertAsync(record, CancellationToken.None);
+            await uow.CommitAsync(CancellationToken.None);
+        }
+
+        await using var coordinator = new ChatCoordinator(
+            factory,
+            new FakeAgentProfilesApi(),
+            new FakeAgentProvider(new FakeAgentSession()),
+            new SystemClock(),
+            new FileSystem(),
+            new ChatSessionQueries(factory),
+            NullLogger<ChatCoordinator>.Instance);
+
+        var guard = await coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None);
+
+        Assert.True(guard.IsSuccess, guard.Error?.Message);
+        var summary = await coordinator.GetSessionAsync(record.Id, CancellationToken.None);
+        Assert.Equal(ChatSessionStatus.Interrupted, summary.Value!.Status);
+        await guard.Value!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task FailedPreparationShutdownRetainsOwnershipForRetry()
+    {
+        var kitchenSession = await OpenAndSetupAsync();
+        var activeOrder = await CreateAndStartAsync(kitchenSession, "Preparation shutdown");
+        var factory = new SqliteUnitOfWorkFactory(PathLayout.KitchenDatabasePath(1));
+        var provider = new FakeAgentProvider(new FakeAgentSession());
+        await using var coordinator = new ChatCoordinator(
+            factory,
+            new FakeAgentProfilesApi(),
+            provider,
+            new SystemClock(),
+            new FileSystem(),
+            new ChatSessionQueries(factory),
+            NullLogger<ChatCoordinator>.Instance);
+        var preparation = await coordinator.PrepareSessionAsync(
+            new CreateChatSessionRequest(activeOrder.Number, "profile-1"),
+            CancellationToken.None);
+        Assert.True(preparation.IsSuccess, preparation.Error?.Message);
+        provider.Preparation!.FailDispose = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None));
+        Assert.Equal(1, provider.Preparation.DisposeCalls);
+
+        provider.Preparation.FailDispose = false;
+        var guard = await coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None);
+
+        Assert.True(guard.IsSuccess, guard.Error?.Message);
+        Assert.Equal(2, provider.Preparation.DisposeCalls);
+        await guard.Value!.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CreatesStreamsAndClosesSessionBeforeFinishGuardIsReleased()
+    {
+        var kitchenSession = await OpenAndSetupAsync();
+        var activeOrder = await CreateAndStartAsync(kitchenSession, "Chat lifecycle");
+        var factory = new SqliteUnitOfWorkFactory(PathLayout.KitchenDatabasePath(1));
+        var agentSession = new FakeAgentSession();
+        var provider = new FakeAgentProvider(agentSession);
+        var profiles = new FakeAgentProfilesApi();
+        await using var coordinator = new ChatCoordinator(
+            factory,
+            profiles,
+            provider,
+            new SystemClock(),
+            new FileSystem(),
+            new ChatSessionQueries(factory),
+            NullLogger<ChatCoordinator>.Instance);
+        using var statusCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var statusUpdates = coordinator
+            .SubscribeOrderStatusAsync(statusCancellation.Token)
+            .GetAsyncEnumerator();
+        var nextStatusUpdate = statusUpdates.MoveNextAsync().AsTask();
+
+        var preparation = await coordinator.PrepareSessionAsync(
+            new CreateChatSessionRequest(activeOrder.Number, "profile-1"),
+            CancellationToken.None);
+        Assert.True(preparation.IsSuccess, preparation.Error?.Message);
+        Assert.Null(preparation.Value!.RestoreWarning);
+
+        var created = await coordinator.CreateSessionAsync(
+            preparation.Value.PreparationId,
+            acceptRestoreWarning: false,
+            CancellationToken.None);
+        Assert.True(created.IsSuccess, created.Error?.Message);
+        Assert.True(await nextStatusUpdate);
+        Assert.Equal(activeOrder.Number, statusUpdates.Current.OrderNumber);
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var events = coordinator.SubscribeAsync(created.Value!.Id, cancellation.Token).GetAsyncEnumerator();
+        var sent = await coordinator.SendPromptAsync(
+            new ChatPromptRequest(created.Value.Id, "Inspect the order"),
+            cancellation.Token);
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+
+        var blocked = await coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None);
+        Assert.False(blocked.IsSuccess);
+        Assert.Equal(KitchenErrorCode.ChatLifecycleBlocked, blocked.Error!.Code);
+
+        agentSession.CompleteTurn();
+        var completed = false;
+        while (await events.MoveNextAsync())
+        {
+            if (events.Current is ChatTurnChanged { Status: ChatTurnStatus.Completed })
+            {
+                completed = true;
+                break;
+            }
+        }
+
+        Assert.True(completed);
+        var summary = await coordinator.GetSessionAsync(created.Value.Id, CancellationToken.None);
+        Assert.True(summary.IsSuccess, summary.Error?.Message);
+        Assert.Equal(ChatSessionStatus.Idle, summary.Value!.Status);
+        Assert.True(summary.Value.LastTurnCompleted);
+
+        var guard = await coordinator.AcquireFinishGuardAsync(activeOrder.Number, CancellationToken.None);
+        Assert.True(guard.IsSuccess, guard.Error?.Message);
+        await using (guard.Value!)
+        {
+            Assert.True(agentSession.CloseCalled);
+            Assert.True(agentSession.IsDisposed);
+        }
+    }
+
+    private sealed class FakeAgentProfilesApi : IAgentProfilesApi
+    {
+        private static AgentProfile Profile { get; } =
+            new("profile-1", "Test agent", "/agent", []);
+
+        public Task<Result<IReadOnlyList<AgentProfile>>> ListAsync(CancellationToken ct) =>
+            Task.FromResult(Result<IReadOnlyList<AgentProfile>>.Ok([Profile]));
+
+        public Task<Result<AgentProfile>> SaveAsync(AgentProfile profile, CancellationToken ct) =>
+            Task.FromResult(Result<AgentProfile>.Ok(profile));
+
+        public Task<Result> RemoveAsync(string id, CancellationToken ct) =>
+            Task.FromResult(Result.Ok());
+    }
+
+    private sealed class FakeAgentProvider(FakeAgentSession session) : IAgentProvider
+    {
+        public FakeAgentPreparation? Preparation { get; private set; }
+
+        public Task<Result<IAgentPreparation>> PrepareAsync(
+            AgentProfile profile,
+            string workingDirectory,
+            CancellationToken ct)
+        {
+            Preparation = new FakeAgentPreparation(session);
+            return Task.FromResult(Result<IAgentPreparation>.Ok(Preparation));
+        }
+    }
+
+    private sealed class FakeAgentPreparation(FakeAgentSession session) : IAgentPreparation
+    {
+        public bool FailDispose { get; set; }
+
+        public int DisposeCalls { get; private set; }
+
+        public ChatCapabilities Capabilities { get; } =
+            new(true, true, true, true, false, false, false, false, false, false, false, false);
+
+        public IReadOnlyList<string> AuthenticationMethods => [];
+
+        public Task<Result<IAgentSession>> CreateSessionAsync(string workingDirectory, CancellationToken ct) =>
+            Task.FromResult(Result<IAgentSession>.Ok(session));
+
+        public Task<Result<IAgentSession>> RestoreSessionAsync(
+            string externalSessionId,
+            string workingDirectory,
+            bool replayHistory,
+            CancellationToken ct) =>
+            Task.FromResult(Result<IAgentSession>.Ok(session));
+
+        public ValueTask DisposeAsync()
+        {
+            DisposeCalls++;
+            if (FailDispose)
+            {
+                throw new InvalidOperationException("The prepared agent process is still running.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FakeAgentSession : IAgentSession
+    {
+        private readonly Channel<ChatEvent> _events = Channel.CreateUnbounded<ChatEvent>();
+
+        public string ExternalSessionId => "external-session";
+
+        public ChatCapabilities Capabilities { get; } =
+            new(true, true, true, true, false, false, false, false, false, false, false, false);
+
+        public bool CloseCalled { get; private set; }
+
+        public bool IsDisposed { get; private set; }
+
+        public bool FailDispose { get; set; }
+
+        public int DisposeCalls { get; private set; }
+
+        public async IAsyncEnumerable<ChatEvent> ReadEventsAsync(
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await foreach (var chatEvent in _events.Reader.ReadAllAsync(ct))
+            {
+                yield return chatEvent;
+            }
+        }
+
+        public Task<Result> PromptAsync(string text, CancellationToken ct) =>
+            Task.FromResult(Result.Ok());
+
+        public Task<Result> CancelTurnAsync(CancellationToken ct) =>
+            Task.FromResult(Result.Ok());
+
+        public Task<Result> RespondToPermissionAsync(string requestId, string optionId, CancellationToken ct) =>
+            Task.FromResult(Result.Ok());
+
+        public Task<Result> CloseAsync(CancellationToken ct)
+        {
+            CloseCalled = true;
+            return Task.FromResult(Result.Ok());
+        }
+
+        public void CompleteTurn() =>
+            _events.Writer.TryWrite(new ChatTurnChanged(
+                ExternalSessionId,
+                DateTimeOffset.UtcNow,
+                ChatTurnStatus.Completed,
+                null));
+
+        public ValueTask DisposeAsync()
+        {
+            DisposeCalls++;
+            if (FailDispose)
+            {
+                throw new InvalidOperationException("The agent process is still running.");
+            }
+
+            IsDisposed = true;
+            _events.Writer.TryComplete();
+            return ValueTask.CompletedTask;
         }
     }
 }
@@ -438,5 +806,42 @@ public class BenchManagementTests : HostingTestBase
         Assert.True(report.IsSuccess, report.Error?.Message);
         Assert.Single(report.Value!.Results);
         Assert.True(report.Value.Results[0].Removed);
+    }
+}
+
+public class AgentProfileApiTests : HostingTestBase
+{
+    [Fact]
+    public async Task Profiles_AreAvailableWithoutAnOpenKitchenAndPersistAcrossKitchenLifecycle()
+    {
+        var saved = await Runtime.AgentProfiles.SaveAsync(
+            new AgentProfile("profile-1", "Local agent", "/usr/bin/agent", ["--mode", "safe mode"]),
+            CancellationToken.None);
+        Assert.True(saved.IsSuccess, saved.Error?.Message);
+
+        var opened = await OpenAsync(Runtime, Root);
+        Assert.Equal(KitchenOpenStatus.Opened, opened.Status);
+        await Runtime.CloseKitchenAsync();
+
+        var loaded = await Runtime.AgentProfiles.ListAsync(CancellationToken.None);
+        Assert.True(loaded.IsSuccess, loaded.Error?.Message);
+        var profile = Assert.Single(loaded.Value!);
+        Assert.Equal("profile-1", profile.Id);
+        Assert.Equal("Local agent", profile.DisplayName);
+        Assert.Equal(new[] { "--mode", "safe mode" }, profile.Arguments);
+
+        var removed = await Runtime.AgentProfiles.RemoveAsync(profile.Id, CancellationToken.None);
+        Assert.True(removed.IsSuccess, removed.Error?.Message);
+    }
+
+    [Fact]
+    public async Task Save_RejectsMissingExecutableAndName()
+    {
+        var result = await Runtime.AgentProfiles.SaveAsync(
+            new AgentProfile("profile-1", " ", " ", []),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(KitchenErrorCode.AgentProfileInvalid, result.Error!.Code);
     }
 }

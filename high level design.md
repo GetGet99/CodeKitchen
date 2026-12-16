@@ -91,11 +91,11 @@ CodeKitchen.Application
   use cases + domain invariants + ports
   (stateless per request)
         │
-        +----------------+------------------+---------------------+
-        v                v                  v                     v
-    Storage.Sqlite     Git (git CLI)      Platform (process,     Agents (v0.1)
-repositories       worktrees,         filesystem, lock,      ACP / OpenCode
-                   branches           launcher, logs
+         +----------------+------------------+---------------------+
+         v                v                  v                     v
+     Storage.Sqlite     Git (git CLI)      Platform                Agents (v0.1 ACP)
+     repositories       worktrees,         persistent stdio,       ACP protocol mapping
+                        branches           filesystem, lock, logs
 ```
 
 Rules that make this wiring hold:
@@ -105,8 +105,8 @@ Rules that make this wiring hold:
 2. `CodeKitchen.Application` contains domain rules and use cases. It references only Contracts, the
    BCL, and framework abstractions such as logging and DI abstractions. It never references SQLite,
    git, a process launcher, Uno, or any UI type.
-3. `CodeKitchen.Git`, `CodeKitchen.Storage.Sqlite`, and `CodeKitchen.Platform` implement ports
-   defined by Application. They make no business decisions.
+3. `CodeKitchen.Git`, `CodeKitchen.Storage.Sqlite`, `CodeKitchen.Platform`, and `CodeKitchen.Agents`
+   implement ports defined by Application. They make no business decisions.
 4. `CodeKitchen.Hosting` is the only project that knows every concrete implementation. It owns
    application lifecycle and per-kitchen composition.
 5. `CodeKitchen.FE` (the UI project) references Contracts and Hosting only. It never runs git, opens
@@ -149,9 +149,9 @@ tests/
 | `CodeKitchen.Application` | Domain rules, use cases, ports, event publishing abstraction | Contracts, logging/DI abstractions |
 | `CodeKitchen.Storage.Sqlite` | `IUnitOfWork`, repositories, migrations, kitchen registry | Application, Contracts, Microsoft.Data.Sqlite |
 | `CodeKitchen.Git` | `IGitProbe`, worktree/branch operations, output parsing | Application, Contracts |
-| `CodeKitchen.Platform` | `IProcessRunner`, `IFileSystem`, `IKitchenInstanceCoordinator`, `IWorkspaceLauncher`, logs | Application, Contracts |
+| `CodeKitchen.Platform` | Process runners, persistent stdio, filesystem, instance coordination, workspace launch, logs | Application, Contracts |
 | `CodeKitchen.Hosting` | `CodeKitchenRuntime`, DI, kitchen session construction, reconciliation call | Application, Contracts, all adapters |
-| `CodeKitchen.Agents` (v0.1) | `IAgentProvider` implementation | Application, Contracts |
+| `CodeKitchen.Agents` (v0.1) | `IAgentProvider` implementation | Application, Contracts, Platform |
 | `CodeKitchen.FE` | Uno UI and QuickMarkup components | Contracts, Hosting |
 
 Dependency direction:
@@ -164,7 +164,8 @@ CodeKitchen.FE ────────────────► CodeKitchen.C
                                       ├──► CodeKitchen.Application ──► CodeKitchen.Contracts
                                       ├──► CodeKitchen.Storage.Sqlite
                                       ├──► CodeKitchen.Git
-                                      └──► CodeKitchen.Platform
+                                      ├──► CodeKitchen.Platform
+                                      └──► CodeKitchen.Agents
 ```
 
 `CodeKitchen.Hosting` is deliberately separate from the UI project. It can be used by headless
@@ -1579,24 +1580,45 @@ Notes:
 - Relationships: `orders` 1—0..1 `benches` through `benches.assigned_order_id`; `orders` 1—*
   `operations`; `benches` 1—* `operations`. The `kitchen` table has a single row.
 
-### 10.4 Future migrations (not part of v0)
+### 10.4 v0.1 and future migrations
 
-v0.1 chat metadata:
+v0.1 stores per-kitchen chat metadata without transcript content:
 
 ```sql
 CREATE TABLE chat_sessions (
     id                  TEXT PRIMARY KEY,
     order_id            INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-    provider            TEXT NOT NULL,
+    agent_profile_id    TEXT NOT NULL,
+    agent_profile_name  TEXT NOT NULL,
     external_session_id TEXT,
     title               TEXT NOT NULL,
-    status              TEXT NOT NULL,
+    status              TEXT NOT NULL CHECK (status IN (
+        'Creating', 'Idle', 'Working', 'NeedsPermission', 'NeedsQuestion',
+        'Failed', 'Interrupted', 'Unavailable', 'Closed'
+    )),
+    capabilities        INTEGER NOT NULL DEFAULT 0,
+    last_turn_completed INTEGER NOT NULL DEFAULT 0 CHECK (last_turn_completed IN (0, 1)),
     created_at          INTEGER NOT NULL,
-    updated_at          INTEGER NOT NULL,
-    UNIQUE (provider, external_session_id)
+    updated_at          INTEGER NOT NULL
 );
 
+CREATE UNIQUE INDEX ux_chat_sessions_external
+    ON chat_sessions(agent_profile_id, external_session_id)
+    WHERE external_session_id IS NOT NULL;
+
 CREATE INDEX ix_chat_sessions_order ON chat_sessions(order_id, updated_at);
+```
+
+Agent profiles are app-scoped and live in the global database:
+
+```sql
+CREATE TABLE agent_profiles (
+    id              TEXT PRIMARY KEY,
+    display_name    TEXT NOT NULL,
+    executable_path TEXT NOT NULL,
+    arguments_json  TEXT NOT NULL,
+    sort_order      INTEGER NOT NULL
+);
 ```
 
 v0.2 order dependencies:
@@ -1936,36 +1958,21 @@ UI behavior is verified with the Uno app tooling against a temporary repository:
 
 ### 15.2 v0.1: chat sessions
 
-`CodeKitchen.Agents` is added. It implements an agent port defined by Application:
-
-```csharp
-public interface IAgentProvider
-{
-    string ProviderId { get; }
-    Task<Result<AgentSessionRef>> CreateSessionAsync(
-        CreateAgentSessionRequest request,
-        CancellationToken ct);
-
-    IAsyncEnumerable<AgentEvent> ReadEventsAsync(
-        string externalSessionId,
-        CancellationToken ct);
-
-    Task<Result> SendPromptAsync(
-        AgentPrompt prompt,
-        CancellationToken ct);
-}
-```
-
-- ACP is the first implementation.
-- An OpenCode v2 provider is unplanned and belongs to v0.4+.
-- `chat_sessions` stores local metadata only.
-- Session states map to the card icons from the product direction:
-  question, permission request, working, completed, idle.
-- Order/bench services never reference an agent provider. Chat is a separate feature that uses the
-  order's bench path and branch.
-- The frontend chat page borrows the UnoVibe message/tool-view rendering ideas, but not its provider
-  wiring: chat state is its own model and API.
-- The v0.1 chat handoff, capability model, session lifecycle, and ACP adapter plan are specified in
+- `IChatApi` belongs to `IKitchenSession`; app-scoped `IAgentProfilesApi` belongs to
+  `IKitchenRuntime`.
+- Application owns provider-neutral chat ports and the finish lifecycle guard. `CodeKitchen.Agents`
+  implements ACP over the persistent stdio process adapter in `CodeKitchen.Platform`.
+- A per-kitchen Hosting coordinator owns each session process, normalized event stream, and order
+  lifecycle gate. Finishing an order stops every attached agent before releasing its bench.
+- Kitchen databases store session identity, display metadata, summary status, and effective
+  capabilities. The global database stores agent profiles. Neither stores prompts or transcripts.
+- Order cards compute a targeted aggregate chat status from session metadata. Chat state and
+  transcripts remain in memory for the kitchen session.
+- The ACP adapter advertises only implemented capabilities. Authentication is delegated to the
+  installed agent; structured-question responses and interactive authentication are unsupported.
+- Order and bench use cases depend only on the chat lifecycle port, never on ACP or a concrete
+  provider.
+- The v0.1 chat capability, lifecycle, failure, and frontend contracts are specified in
   `v0.1 high level design.md`.
 
 ### 15.3 v0.3: git review and merge

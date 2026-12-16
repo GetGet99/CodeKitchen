@@ -10,7 +10,7 @@ public sealed class SqliteKitchenRegistry(IKitchenPathLayout pathLayout) : IKitc
 {
     public Task InitializeAsync(CancellationToken ct)
     {
-        new SqliteSchemaMigrator(pathLayout.GlobalDatabasePath, "Migrations.Global", 2).Migrate();
+        new SqliteSchemaMigrator(pathLayout.GlobalDatabasePath, "Migrations.Global", 3).Migrate();
         return Task.CompletedTask;
     }
 

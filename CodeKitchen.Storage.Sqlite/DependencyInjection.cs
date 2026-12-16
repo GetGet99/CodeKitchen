@@ -10,6 +10,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<IKitchenRegistry, SqliteKitchenRegistry>();
         services.AddSingleton<IAppSettingsStore, SqliteAppSettingsStore>();
+        services.AddSingleton<IAgentProfileStore, SqliteAgentProfileStore>();
         services.AddSingleton<IKitchenDatabase, SqliteKitchenDatabase>();
         services.AddSingleton<SqliteUnitOfWorkFactory>();
         return services;

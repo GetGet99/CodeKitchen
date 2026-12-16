@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\CodeKitchen.Application\CodeKitchen.Application.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Agents\CodeKitchen.Agents.csproj" />
     <ProjectReference Include="..\CodeKitchen.Contracts\CodeKitchen.Contracts.csproj" />
     <ProjectReference Include="..\CodeKitchen.Storage.Sqlite\CodeKitchen.Storage.Sqlite.csproj" />
     <ProjectReference Include="..\CodeKitchen.Git\CodeKitchen.Git.csproj" />

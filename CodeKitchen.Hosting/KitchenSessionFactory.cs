@@ -1,5 +1,6 @@
 using CodeKitchen.Application;
 using CodeKitchen.Application.Abstractions.Events;
+using CodeKitchen.Application.Abstractions.Chat;
 using CodeKitchen.Application.Abstractions.Git;
 using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
@@ -13,6 +14,7 @@ using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Common;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Operations;
+using CodeKitchen.Agents;
 using CodeKitchen.Git;
 using CodeKitchen.Platform;
 using CodeKitchen.Storage.Sqlite;
@@ -24,14 +26,21 @@ public sealed class KitchenSessionFactory
 {
     public static (ServiceProvider Provider, IKitchenSession Session) Create(
         KitchenContext context,
-        IAppSettingsApi appSettings)
+        IAppSettingsApi appSettings,
+        IAgentProfilesApi agentProfiles)
     {
         var services = new ServiceCollection();
         services.AddSingleton(context);
         services.AddSingleton(appSettings);
+        services.AddSingleton(agentProfiles);
         services.AddCodeKitchenApplication();
         services.AddCodeKitchenPlatform();
         services.AddCodeKitchenGit(context.RepositoryRoot);
+        services.AddLogging();
+        services.AddSingleton<IAgentProvider, AcpAgentProvider>();
+        services.AddSingleton<ChatCoordinator>();
+        services.AddSingleton<IChatApi>(sp => sp.GetRequiredService<ChatCoordinator>());
+        services.AddSingleton<IOrderChatLifecycleGuard>(sp => sp.GetRequiredService<ChatCoordinator>());
 
         services.AddSingleton<IUnitOfWorkFactory>(_ => new SqliteUnitOfWorkFactory(context.DatabasePath));
         services.AddSingleton<IKitchenInstanceLease>(context.Lease);

@@ -15,6 +15,7 @@ global using ApplicationExecutionState = Windows.ApplicationModel.Activation.App
 global using Color = Windows.UI.Color;
 
 global using CodeKitchen.Contracts.Api;
+global using CodeKitchen.Contracts.Agents;
 global using CodeKitchen.Contracts.Benches;
 global using CodeKitchen.Contracts.Common;
 global using CodeKitchen.Contracts.Events;
@@ -25,6 +26,7 @@ global using CodeKitchen.Contracts.Orders;
 global using CodeKitchen.FE.Composition;
 global using CodeKitchen.FE.DesignSystem;
 global using CodeKitchen.FE.DesignSystem.Components;
+global using CodeKitchen.FE.Features.Chat.Components;
 global using CodeKitchen.FE.Features.Orders.Components;
 global using CodeKitchen.FE.Features.Benches.Components;
 global using CodeKitchen.FE.Features.Orders.Forms;

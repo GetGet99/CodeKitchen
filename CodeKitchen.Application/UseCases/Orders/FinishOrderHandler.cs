@@ -1,4 +1,5 @@
 using CodeKitchen.Application.Abstractions.Events;
+using CodeKitchen.Application.Abstractions.Chat;
 using CodeKitchen.Application.Abstractions.Git;
 using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
@@ -24,12 +25,20 @@ public sealed class FinishOrderHandler(
     IClock clock,
     IFileSystem fileSystem,
     BenchSafetyChecker safetyChecker,
-    IGitMutationGate mutationGate)
+    IGitMutationGate mutationGate,
+    IOrderChatLifecycleGuard chatLifecycleGuard)
 {
     public async Task<Result<OrderDetail>> ExecuteAsync(FinishOrderRequest request)
     {
         using var gate = await mutationGate.EnterAsync(CancellationToken.None);
         var ct = CancellationToken.None;
+        var chatGuardResult = await chatLifecycleGuard.AcquireFinishGuardAsync(request.OrderNumber, ct);
+        if (!chatGuardResult.IsSuccess)
+        {
+            return Result<OrderDetail>.Fail(chatGuardResult.Error!);
+        }
+
+        await using var chatGuard = chatGuardResult.Value!;
 
         var readResult = await LoadAsync(request.OrderNumber, ct);
         if (!readResult.IsSuccess)
@@ -112,6 +121,13 @@ public sealed class FinishOrderHandler(
     {
         using var gate = await mutationGate.EnterAsync(CancellationToken.None);
         var ct = CancellationToken.None;
+        var chatGuardResult = await chatLifecycleGuard.AcquireFinishGuardAsync(orderNumber, ct);
+        if (!chatGuardResult.IsSuccess)
+        {
+            return Result<OrderDetail>.Fail(chatGuardResult.Error!);
+        }
+
+        await using var chatGuard = chatGuardResult.Value!;
 
         var readResult = await LoadAsync(orderNumber, ct);
         if (!readResult.IsSuccess)

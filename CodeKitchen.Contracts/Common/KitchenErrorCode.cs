@@ -18,6 +18,15 @@ public enum KitchenErrorCode
     GitOperationInProgress,
     KitchenLocked,
     SetupRequired,
+    AgentProfileInvalid,
+    AgentProfileNotFound,
+    AgentUnavailable,
+    AgentStartupFailed,
+    AgentAuthenticationRequired,
+    ChatSessionNotFound,
+    ChatSessionUnavailable,
+    ChatCapabilityUnsupported,
+    ChatLifecycleBlocked,
     OperationFailed,
     Unexpected
 }

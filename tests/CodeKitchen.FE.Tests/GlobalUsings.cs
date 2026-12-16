@@ -3,6 +3,7 @@ global using QuickMarkup.Infra;
 global using QuickMarkup.Infra.Collections;
 global using QuickMarkup.SourceGen;
 global using CodeKitchen.Contracts.Api;
+global using CodeKitchen.Contracts.Agents;
 global using CodeKitchen.Contracts.Benches;
 global using CodeKitchen.Contracts.Common;
 global using CodeKitchen.Contracts.Events;

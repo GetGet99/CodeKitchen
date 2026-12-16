@@ -22,6 +22,29 @@ public interface IProcessRunner
     Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken ct);
 }
 
+public sealed record PersistentProcessRequest(
+    string FileName,
+    IReadOnlyList<string> Arguments,
+    string? WorkingDirectory);
+
+public interface IPersistentProcessRunner
+{
+    Task<IPersistentProcess> StartAsync(PersistentProcessRequest request, CancellationToken ct);
+}
+
+public interface IPersistentProcess : IAsyncDisposable
+{
+    bool HasExited { get; }
+
+    IAsyncEnumerable<string> ReadStandardOutputAsync(CancellationToken ct);
+
+    Task WriteStandardInputLineAsync(string line, CancellationToken ct);
+
+    Task<string> ReadStandardErrorTailAsync();
+
+    Task TerminateAsync();
+}
+
 public interface IProcessStarter
 {
     void Start(ProcessStartRequest request);

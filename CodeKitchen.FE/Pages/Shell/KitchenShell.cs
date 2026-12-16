@@ -39,11 +39,17 @@ namespace CodeKitchen.FE.Pages;
                 <RowDefinition Height=Auto />
                 <RowDefinition Height=Auto />
             </>>
-                <ScrollViewer Grid.Row=0 Padding=`KitchenMetrics.PageInsets` VerticalScrollMode=Auto
+                <ScrollViewer Grid.Row=0 Padding=`KitchenMetrics.PageInsets`
+                              Visibility=`Vis(Shell.CurrentPage != KitchenPage.Order)` VerticalScrollMode=Auto
                               VerticalScrollBarVisibility=Auto HorizontalScrollMode=Disabled
                               HorizontalScrollBarVisibility=Disabled>
-                    contentHost = <ContentControl HorizontalContentAlignment=Stretch />
+                    scrollContentHost = <ContentControl HorizontalContentAlignment=Stretch />
                 </ScrollViewer>
+                <Border Grid.Row=0 Padding=`KitchenMetrics.PageInsets`
+                        Visibility=`Vis(Shell.CurrentPage == KitchenPage.Order)`>
+                    orderContentHost = <ContentControl HorizontalContentAlignment=Stretch
+                                                       VerticalContentAlignment=Stretch />
+                </Border>
                 <Border Grid.Row=1 Visibility=`Vis(feed.IsRunning)` Background=`theme.AttentionSurface.Value`
                         CornerRadius=`KitchenMetrics.InformationCornerRadius` Padding=`KitchenMetrics.CardInsets`
                         Margin=`new Thickness(KitchenMetrics.PageInset,0,KitchenMetrics.PageInset,KitchenMetrics.CompactGap)`>
@@ -84,6 +90,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     private KitchenSetupState setupState = null!;
     private OrderBoardState boardState = null!;
     private OrderDetailsState orderState = null!;
+    private OrderChatState orderChatState = null!;
     private BenchesState benchesState = null!;
     private LogbookState logbookState = null!;
     private SettingsState settingsState = null!;
@@ -107,6 +114,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
         KitchenSetupState setup,
         OrderBoardState board,
         OrderDetailsState order,
+        OrderChatState orderChat,
         BenchesState benches,
         LogbookState logbook,
         SettingsState settings,
@@ -118,13 +126,14 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
         setupState = setup;
         boardState = board;
         orderState = order;
+        orderChatState = orderChat;
         benchesState = benches;
         logbookState = logbook;
         settingsState = settings;
         feed = operationFeed;
         dialogs = windowDialogs;
         toasts = toastState;
-        Init(shell, setup, board, order, benches, logbook, settings, operationFeed, windowDialogs, toastState);
+        Init(shell, setup, board, order, orderChat, benches, logbook, settings, operationFeed, windowDialogs, toastState);
     }
 
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
@@ -163,7 +172,9 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
             DisposeActivePage();
             _activePage = CreatePage(page);
             AttachActivePage();
-            contentHost.Content = _activePage.MarkupNode;
+            var pageContent = _activePage.MarkupNode;
+            scrollContentHost.Content = _activePage is OrderPage ? null : pageContent;
+            orderContentHost.Content = _activePage is OrderPage ? pageContent : null;
             SelectNavigationItem(page);
             try
             {
@@ -198,10 +209,10 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     private IQuickMarkupComponent<UIElement> CreatePage(KitchenPage page) => page switch
     {
         KitchenPage.Setup => new KitchenSetupPage(setupState, toasts),
-        KitchenPage.Order => new OrderPage(orderState, Shell, dialogs, toasts),
+        KitchenPage.Order => new OrderPage(orderState, orderChatState, Shell, dialogs, toasts),
         KitchenPage.Benches => new BenchesPage(benchesState, dialogs, toasts),
         KitchenPage.Logbook => new LogbookPage(logbookState),
-        KitchenPage.Settings => new SettingsPage(settingsState, toasts),
+        KitchenPage.Settings => new SettingsPage(settingsState, dialogs, toasts),
         KitchenPage.Board => new OrderBoardPage(boardState, dialogs, toasts),
         _ => new OrderBoardPage(boardState, dialogs, toasts)
     };

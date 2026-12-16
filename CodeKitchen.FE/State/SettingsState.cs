@@ -1,6 +1,15 @@
 namespace CodeKitchen.FE.State;
 
 [QuickRefs("""
+    `IReadOnlyList<AgentProfile>` AgentProfiles = `Array.Empty<AgentProfile>()`;
+    string SelectedAgentProfileId = "";
+    string AgentProfileName = "";
+    string AgentExecutablePath = "";
+    string AgentArguments = "";
+    string? AgentProfileError;
+    bool IsSavingAgentProfile;
+    """)]
+[QuickRefs("""
     bool IsLoading = true;
     string? ErrorMessage;
     KitchenProfile? Profile;
@@ -17,11 +26,16 @@ public partial class SettingsState
 {
     private readonly IKitchenSetupApi _setup;
     private readonly IAppSettingsApi _appSettings;
+    private readonly IAgentProfilesApi _agentProfiles;
 
-    public SettingsState(IKitchenSetupApi setup, IAppSettingsApi appSettings)
+    public SettingsState(
+        IKitchenSetupApi setup,
+        IAppSettingsApi appSettings,
+        IAgentProfilesApi agentProfiles)
     {
         _setup = setup;
         _appSettings = appSettings;
+        _agentProfiles = agentProfiles;
     }
 
     public async Task LoadAsync(CancellationToken ct)
@@ -44,6 +58,13 @@ public partial class SettingsState
                 return;
             }
 
+            var agentProfilesResult = await _agentProfiles.ListAsync(ct);
+            if (!agentProfilesResult.IsSuccess)
+            {
+                ErrorMessage = KitchenErrorFormatter.Format(agentProfilesResult.Error!);
+                return;
+            }
+
             Profile = profileResult.Value;
             if (Profile is not null)
             {
@@ -54,6 +75,7 @@ public partial class SettingsState
 
             EditorCommand = appResult.Value!.EditorCommand;
             TerminalCommand = appResult.Value.TerminalCommand;
+            AgentProfiles = agentProfilesResult.Value!;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -128,6 +150,103 @@ public partial class SettingsState
         finally
         {
             IsSaving = false;
+        }
+    }
+
+    public void EditAgentProfile(AgentProfile profile)
+    {
+        SelectedAgentProfileId = profile.Id;
+        AgentProfileName = profile.DisplayName;
+        AgentExecutablePath = profile.ExecutablePath;
+        AgentArguments = string.Join('\n', profile.Arguments);
+        AgentProfileError = null;
+    }
+
+    public void ClearAgentProfile()
+    {
+        SelectedAgentProfileId = string.Empty;
+        AgentProfileName = string.Empty;
+        AgentExecutablePath = string.Empty;
+        AgentArguments = string.Empty;
+        AgentProfileError = null;
+    }
+
+    public async Task<bool> SaveAgentProfileAsync()
+    {
+        IsSavingAgentProfile = true;
+        AgentProfileError = null;
+        try
+        {
+            var arguments = string.IsNullOrEmpty(AgentArguments)
+                ? Array.Empty<string>()
+                : AgentArguments.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var profile = new AgentProfile(
+                string.IsNullOrEmpty(SelectedAgentProfileId)
+                    ? Guid.NewGuid().ToString("N")
+                    : SelectedAgentProfileId,
+                AgentProfileName,
+                AgentExecutablePath,
+                arguments);
+            var saved = await _agentProfiles.SaveAsync(profile, CancellationToken.None);
+            if (!saved.IsSuccess)
+            {
+                AgentProfileError = KitchenErrorFormatter.Format(saved.Error!);
+                return false;
+            }
+
+            SelectedAgentProfileId = saved.Value!.Id;
+            var profiles = await _agentProfiles.ListAsync(CancellationToken.None);
+            if (!profiles.IsSuccess)
+            {
+                AgentProfileError = KitchenErrorFormatter.Format(profiles.Error!);
+                return false;
+            }
+
+            AgentProfiles = profiles.Value!;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AgentProfileError = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsSavingAgentProfile = false;
+        }
+    }
+
+    public async Task<bool> RemoveAgentProfileAsync(string id)
+    {
+        AgentProfileError = null;
+        try
+        {
+            var removed = await _agentProfiles.RemoveAsync(id, CancellationToken.None);
+            if (!removed.IsSuccess)
+            {
+                AgentProfileError = KitchenErrorFormatter.Format(removed.Error!);
+                return false;
+            }
+
+            var profiles = await _agentProfiles.ListAsync(CancellationToken.None);
+            if (!profiles.IsSuccess)
+            {
+                AgentProfileError = KitchenErrorFormatter.Format(profiles.Error!);
+                return false;
+            }
+
+            AgentProfiles = profiles.Value!;
+            if (SelectedAgentProfileId == id)
+            {
+                ClearAgentProfile();
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AgentProfileError = ex.Message;
+            return false;
         }
     }
 

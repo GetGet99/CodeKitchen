@@ -5,6 +5,7 @@ namespace CodeKitchen.FE.Features.Orders.Components;
 [QuickMarkup("""
     using CodeKitchen.FE.DesignSystem;
     required OrderCard Card;
+    required OrderChatStatus ChatStatus;
     <root>
         <Border MinWidth=`KitchenMetrics.OrderCardMinWidth`
                 MaxWidth=`KitchenMetrics.OrderCardMaxWidth`
@@ -15,6 +16,7 @@ namespace CodeKitchen.FE.Features.Orders.Components;
                 Padding=`KitchenMetrics.CardInsets`>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
                 <OrderCardHeader Card=`Card` />
+                <OrderChatStatusLabel Status=`ChatStatus` />
                 <InlineError Message=`Card.Diagnostic ?? ""`
                              Visibility=`Vis(Card.Diagnostic is not null)` />
                 <StackPanel Spacing=`KitchenMetrics.CompactGap`

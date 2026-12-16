@@ -18,6 +18,7 @@ public sealed class SqliteUnitOfWork : IUnitOfWork
         Orders = new Repositories.OrderRepository(connection, _transaction);
         Benches = new Repositories.BenchRepository(connection, _transaction);
         Operations = new Repositories.OperationRepository(connection, _transaction);
+        ChatSessions = new Repositories.ChatSessionRepository(connection, _transaction);
     }
 
     public IKitchenRepository Kitchen { get; }
@@ -27,6 +28,8 @@ public sealed class SqliteUnitOfWork : IUnitOfWork
     public IBenchRepository Benches { get; }
 
     public IOperationRepository Operations { get; }
+
+    public IChatSessionRepository ChatSessions { get; }
 
     public Task CommitAsync(CancellationToken ct)
     {

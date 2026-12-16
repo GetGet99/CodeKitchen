@@ -3,6 +3,7 @@ using CodeKitchen.Application.Domain.Kitchens;
 using CodeKitchen.Application.Domain.Operations;
 using CodeKitchen.Application.Domain.Orders;
 using CodeKitchen.Contracts.Kitchens;
+using CodeKitchen.Contracts.Agents;
 
 namespace CodeKitchen.Application.Abstractions.Persistence;
 
@@ -20,6 +21,8 @@ public interface IUnitOfWork : IAsyncDisposable
     IBenchRepository Benches { get; }
 
     IOperationRepository Operations { get; }
+
+    IChatSessionRepository ChatSessions { get; }
 
     Task CommitAsync(CancellationToken ct);
 }
@@ -72,6 +75,17 @@ public interface IOperationRepository
     Task MarkRunningInterruptedAsync(DateTimeOffset now, CancellationToken ct);
 }
 
+public interface IChatSessionRepository
+{
+    Task<ChatSessionRecord?> GetAsync(string sessionId, CancellationToken ct);
+
+    Task<IReadOnlyList<ChatSessionRecord>> ListByOrderAsync(long orderNumber, CancellationToken ct);
+
+    Task InsertAsync(ChatSessionRecord session, CancellationToken ct);
+
+    Task UpdateAsync(ChatSessionRecord session, CancellationToken ct);
+}
+
 public interface IKitchenRegistry
 {
     Task InitializeAsync(CancellationToken ct);
@@ -86,6 +100,17 @@ public interface IAppSettingsStore
     Task<AppSettings> GetAsync(CancellationToken ct);
 
     Task SaveAsync(AppSettings settings, CancellationToken ct);
+}
+
+public interface IAgentProfileStore
+{
+    Task<IReadOnlyList<AgentProfile>> ListAsync(CancellationToken ct);
+
+    Task<AgentProfile?> GetAsync(string id, CancellationToken ct);
+
+    Task SaveAsync(AgentProfile profile, CancellationToken ct);
+
+    Task<bool> RemoveAsync(string id, CancellationToken ct);
 }
 
 public interface IKitchenDatabase

@@ -21,6 +21,7 @@ namespace CodeKitchen.FE.Pages.Board;
                         <WrapPanel>
                             foreach (OrderCard card in `Active`; `card.Number`) {
                                 <ActiveOrderCard Card=`card`
+                                                 ChatStatus=`board.GetChatStatus(card.Number)`
                                                  OpenRequested+=`OpenOrderAsync`
                                                  WorkspaceRequested+=`OpenWorkspaceAsync`
                                                  ServeRequested+=`ServeConfirmed`

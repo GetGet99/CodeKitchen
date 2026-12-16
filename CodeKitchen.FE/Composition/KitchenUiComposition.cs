@@ -15,7 +15,9 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     private Task? _eventLoop;
     private CancellationTokenSource? _activationCts;
     private Task? _activationLoop;
+    private Task? _chatStatusLoop;
     private OperationFeedState? _operationFeed;
+    private OrderChatState? _orderChatState;
     private string? _currentFolder;
     private KitchenShell? _kitchenShell;
     private KitchenPickerPage? _pickerPage;
@@ -71,14 +73,23 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         feed.StartEvents();
         _operationFeed = feed;
 
-        var board = new OrderBoardState(session.Board, session.Orders, session.Refs, session.Workspace, feed);
+        var orderChat = new OrderChatState(session.Chat, _runtime.AgentProfiles);
+        _orderChatState = orderChat;
+        var board = new OrderBoardState(
+            session.Board,
+            session.Orders,
+            session.Refs,
+            session.Workspace,
+            session.Chat,
+            feed);
         var benches = new BenchesState(session.Benches, session.Workspace, feed);
         var logbook = new LogbookState(session.Logbook);
         var orderDetails = new OrderDetailsState(session.Orders, feed);
 
         _eventsCts = new CancellationTokenSource();
         var token = _eventsCts.Token;
-        _eventLoop = RunEventLoopAsync(session, board, benches, logbook, orderDetails, token);
+        _eventLoop = RunEventLoopAsync(session, board, benches, logbook, orderDetails, orderChat, token);
+        _chatStatusLoop = RunChatStatusLoopAsync(session.Chat, board, orderChat, token);
 
         _activationCts = new CancellationTokenSource();
         _activationLoop = RunActivationLoopAsync(session, _activationCts.Token);
@@ -88,9 +99,10 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             new KitchenSetupState(session.Setup, session.Refs),
             board,
             orderDetails,
+            orderChat,
             benches,
             logbook,
-            new SettingsState(session.Setup, _runtime.Settings),
+            new SettingsState(session.Setup, _runtime.Settings, _runtime.AgentProfiles),
             feed,
             _dialogs,
             _toasts);
@@ -173,6 +185,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         BenchesState benches,
         LogbookState logbook,
         OrderDetailsState orderDetails,
+        OrderChatState orderChat,
         CancellationToken ct)
     {
         try
@@ -187,6 +200,10 @@ public sealed class KitchenUiComposition : IAsyncDisposable
                             && _shell.SelectedOrderNumber == changed.OrderNumber)
                         {
                             await orderDetails.LoadAsync(changed.OrderNumber, ct);
+                            await orderChat.LoadOrderAsync(
+                                changed.OrderNumber,
+                                orderDetails.Detail?.Status == OrderStatus.Active,
+                                ct);
                         }
 
                         if (changed.Change == OrderChange.Finished)
@@ -217,6 +234,34 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         }
     }
 
+    private async Task RunChatStatusLoopAsync(
+        IChatApi chat,
+        OrderBoardState board,
+        OrderChatState orderChat,
+        CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var update in chat.SubscribeOrderStatusAsync(ct))
+            {
+                await board.RefreshChatStatusAsync(update.OrderNumber, ct);
+                if (_shell.CurrentPage == KitchenPage.Order
+                    && _shell.SelectedOrderNumber == update.OrderNumber)
+                {
+                    await orderChat.RefreshSessionsAsync(update.OrderNumber, ct);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The chat status stream stopped unexpectedly.");
+            _toasts.Add($"Chat status updates stopped: {ex.Message}");
+        }
+    }
+
     public async Task CloseSessionAsync()
     {
         try
@@ -240,6 +285,11 @@ public sealed class KitchenUiComposition : IAsyncDisposable
                 await _eventLoop;
             }
 
+            if (_chatStatusLoop is not null)
+            {
+                await _chatStatusLoop;
+            }
+
             if (_activationLoop is not null)
             {
                 await _activationLoop;
@@ -248,6 +298,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         finally
         {
             _eventLoop = null;
+            _chatStatusLoop = null;
             _eventsCts?.Dispose();
             _eventsCts = null;
             _activationLoop = null;
@@ -255,6 +306,12 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             _activationCts = null;
             try
             {
+                if (_orderChatState is not null)
+                {
+                    await _orderChatState.DisposeAsync();
+                }
+
+                _orderChatState = null;
                 if (_operationFeed is not null)
                 {
                     await _operationFeed.StopEventsAsync();

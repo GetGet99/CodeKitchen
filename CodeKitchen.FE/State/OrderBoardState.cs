@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace CodeKitchen.FE.State;
 
 [QuickRefs("""
@@ -6,6 +8,7 @@ namespace CodeKitchen.FE.State;
     bool SetupRequired;
     `IReadOnlyList<OrderCard>` Active = `Array.Empty<OrderCard>()`;
     `IReadOnlyList<OrderCard>` Planned = `Array.Empty<OrderCard>()`;
+    `IReadOnlyDictionary<long, OrderChatStatus>` ChatStatuses = `ImmutableDictionary<long, OrderChatStatus>.Empty`;
     KitchenCapacity? Capacity;
     string? ActionError;
     long StartingOrderNumber;
@@ -19,24 +22,31 @@ public partial class OrderBoardState
     private readonly IOrderApi _orders;
     private readonly IGitRefsApi _refs;
     private readonly IWorkspaceApi _workspace;
+    private readonly IChatApi _chat;
     private readonly OperationFeedState _feed;
+    private readonly object _chatStatusGate = new();
+    private long _loadGeneration;
+    private readonly ConcurrentDictionary<long, long> _chatStatusGenerations = new();
 
     public OrderBoardState(
         IOrderBoardApi board,
         IOrderApi orders,
         IGitRefsApi refs,
         IWorkspaceApi workspace,
+        IChatApi chat,
         OperationFeedState feed)
     {
         _board = board;
         _orders = orders;
         _refs = refs;
         _workspace = workspace;
+        _chat = chat;
         _feed = feed;
     }
 
     public async Task LoadAsync(CancellationToken ct)
     {
+        var generation = Interlocked.Increment(ref _loadGeneration);
         IsLoading = true;
         ErrorMessage = null;
         SetupRequired = false;
@@ -45,6 +55,11 @@ public partial class OrderBoardState
             var result = await _board.GetAsync(ct);
             if (!result.IsSuccess)
             {
+                if (generation != Volatile.Read(ref _loadGeneration))
+                {
+                    return;
+                }
+
                 SetupRequired = result.Error!.Code == KitchenErrorCode.SetupRequired;
                 if (!SetupRequired)
                 {
@@ -54,9 +69,22 @@ public partial class OrderBoardState
                 return;
             }
 
+            if (generation != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             Active = result.Value!.Active;
             Planned = result.Value.Planned;
             Capacity = result.Value.Capacity;
+            var activeNumbers = Active.Select(card => card.Number).ToHashSet();
+            lock (_chatStatusGate)
+            {
+                ChatStatuses = ChatStatuses
+                    .Where(pair => activeNumbers.Contains(pair.Key))
+                    .ToImmutableDictionary();
+            }
+            await Task.WhenAll(Active.Select(card => RefreshChatStatusAsync(card.Number, ct)));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -64,11 +92,54 @@ public partial class OrderBoardState
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (generation == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (generation == Volatile.Read(ref _loadGeneration))
+            {
+                IsLoading = false;
+            }
+        }
+    }
+
+    public OrderChatStatus GetChatStatus(long orderNumber) =>
+        ChatStatuses.TryGetValue(orderNumber, out var status) ? status : OrderChatStatus.None;
+
+    public async Task RefreshChatStatusAsync(long orderNumber, CancellationToken ct)
+    {
+        if (!Active.Any(card => card.Number == orderNumber))
+        {
+            return;
+        }
+
+        var generation = _chatStatusGenerations.AddOrUpdate(orderNumber, 1, static (_, current) => current + 1);
+        try
+        {
+            var result = await _chat.ListSessionsAsync(orderNumber, ct);
+            if (_chatStatusGenerations[orderNumber] != generation
+                || !Active.Any(card => card.Number == orderNumber))
+            {
+                return;
+            }
+
+            SetChatStatus(orderNumber, result.IsSuccess
+                ? OrderChatStatus.FromSessions(result.Value!)
+                : OrderChatStatus.Unknown(KitchenErrorFormatter.Format(result.Error!)));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (_chatStatusGenerations.TryGetValue(orderNumber, out var current) && current == generation)
+            {
+                SetChatStatus(orderNumber, OrderChatStatus.Unknown(ex.Message));
+            }
         }
     }
 
@@ -198,6 +269,14 @@ public partial class OrderBoardState
 
         ActionError = KitchenErrorFormatter.Format(result.Error!);
         return false;
+    }
+
+    private void SetChatStatus(long orderNumber, OrderChatStatus status)
+    {
+        lock (_chatStatusGate)
+        {
+            ChatStatuses = ChatStatuses.ToImmutableDictionary().SetItem(orderNumber, status);
+        }
     }
 
 }

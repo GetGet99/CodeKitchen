@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CodeKitchen.Application\CodeKitchen.Application.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Contracts\CodeKitchen.Contracts.csproj" />
+    <ProjectReference Include="..\CodeKitchen.Platform\CodeKitchen.Platform.csproj" />
+  </ItemGroup>
+</Project>

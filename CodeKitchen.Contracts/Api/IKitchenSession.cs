@@ -20,7 +20,10 @@ public interface IKitchenSession : IAsyncDisposable
 
     IOperationApi Operations { get; }
 
+    IChatApi Chat { get; }
+
     IKitchenEvents Events { get; }
 
     IKitchenActivationApi Activation { get; }
+
 }

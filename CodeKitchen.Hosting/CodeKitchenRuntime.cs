@@ -12,6 +12,7 @@ namespace CodeKitchen.Hosting;
 public sealed class CodeKitchenRuntime : IKitchenRuntime
 {
     private readonly IAppSettingsApi _settings;
+    private readonly IAgentProfilesApi _agentProfiles;
     private readonly OpenKitchenHandler _openKitchen;
     private readonly IServiceProvider _appServices;
     private ServiceProvider? _sessionProvider;
@@ -21,15 +22,19 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
 
     public CodeKitchenRuntime(
         IAppSettingsApi settings,
+        IAgentProfilesApi agentProfiles,
         OpenKitchenHandler openKitchen,
         IServiceProvider appServices)
     {
         _settings = settings;
+        _agentProfiles = agentProfiles;
         _openKitchen = openKitchen;
         _appServices = appServices;
     }
 
     public IAppSettingsApi Settings => _settings;
+
+    public IAgentProfilesApi AgentProfiles => _agentProfiles;
 
     public async Task<KitchenOpenResult> OpenKitchenAsync(string folderPath, CancellationToken ct)
     {
@@ -49,7 +54,7 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
         var context = prepared.Context;
         try
         {
-            var (provider, session) = KitchenSessionFactory.Create(context, _settings);
+            var (provider, session) = KitchenSessionFactory.Create(context, _settings, _agentProfiles);
             _sessionProvider = provider;
             _context = context;
             _session = session;

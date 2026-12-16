@@ -16,5 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\CodeKitchen.FE\State\*.cs" Link="State/%(Filename)%(Extension)" />
+    <Compile Include="..\..\CodeKitchen.FE\Features\Chat\Components\ChatMarkdownParser.cs" Link="Features\Chat\Components\ChatMarkdownParser.cs" />
   </ItemGroup>
 </Project>

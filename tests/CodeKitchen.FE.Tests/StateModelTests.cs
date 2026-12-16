@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using CodeKitchen.Contracts.Api;
 using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Common;
@@ -7,6 +9,7 @@ using CodeKitchen.Contracts.Git;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Operations;
 using CodeKitchen.Contracts.Orders;
+using CodeKitchen.FE.Features.Chat.Components;
 using CodeKitchen.FE.State;
 using Xunit;
 
@@ -31,6 +34,162 @@ public sealed class FakeBoardApi : IOrderBoardApi
         GetCalls++;
         return GetHandler?.Invoke(ct) ?? Task.FromResult(Result<OrderBoard>.Ok(Board));
     }
+}
+
+public sealed class FakeChatApi : IChatApi
+{
+    private readonly ConcurrentDictionary<string, Channel<ChatEvent>> _sessionEvents = new(StringComparer.Ordinal);
+    private readonly Channel<ChatOrderStatusChanged> _orderStatus = Channel.CreateUnbounded<ChatOrderStatusChanged>();
+
+    public Func<long, CancellationToken, Task<Result<IReadOnlyList<ChatSessionSummary>>>>? ListHandler { get; set; }
+
+    public Func<string, CancellationToken, Task<Result<ChatSessionSummary>>>? GetSessionHandler { get; set; }
+
+    public List<long> ListedOrders { get; } = [];
+
+    public List<CreateChatSessionRequest> Preparations { get; } = [];
+
+    public List<(string PreparationId, bool Accepted)> Creations { get; } = [];
+
+    public List<string> CancelledPreparations { get; } = [];
+
+    public List<ChatPromptRequest> Prompts { get; } = [];
+
+    public Func<ChatPromptRequest, CancellationToken, Task<Result>>? PromptHandler { get; set; }
+
+    public List<(string SessionId, ChatPermissionResponse Response)> PermissionResponses { get; } = [];
+
+    public List<(string SessionId, ChatQuestionResponse Response)> QuestionResponses { get; } = [];
+
+    public List<string> OpenedSessions { get; } = [];
+
+    public ChatSessionPreparation Preparation { get; set; } = new(
+        "preparation-1",
+        new ChatCapabilities(true, true, true, true, false, false, true, false, false, false, false, false),
+        null);
+
+    public ChatSessionSummary? CreatedSession { get; set; }
+
+    public CancellationToken SessionSubscriptionToken { get; private set; }
+
+    public ConcurrentDictionary<string, CancellationToken> SessionSubscriptionTokens { get; } =
+        new(StringComparer.Ordinal);
+
+    public Task<Result<IReadOnlyList<ChatSessionSummary>>> ListSessionsAsync(long orderNumber, CancellationToken ct)
+    {
+        ListedOrders.Add(orderNumber);
+        return ListHandler?.Invoke(orderNumber, ct)
+            ?? Task.FromResult(Result<IReadOnlyList<ChatSessionSummary>>.Ok(Array.Empty<ChatSessionSummary>()));
+    }
+
+    public Task<Result<ChatSessionSummary>> GetSessionAsync(string sessionId, CancellationToken ct) =>
+        GetSessionHandler?.Invoke(sessionId, ct)
+        ?? Task.FromResult(Result<ChatSessionSummary>.Ok(CreatedSession ?? CreateSummary(sessionId, 1)));
+
+    public Task<Result<ChatSessionPreparation>> PrepareSessionAsync(CreateChatSessionRequest request, CancellationToken ct)
+    {
+        Preparations.Add(request);
+        return Task.FromResult(Result<ChatSessionPreparation>.Ok(Preparation));
+    }
+
+    public Task<Result<ChatSessionSummary>> CreateSessionAsync(
+        string preparationId,
+        bool acceptRestoreWarning,
+        CancellationToken ct)
+    {
+        Creations.Add((preparationId, acceptRestoreWarning));
+        CreatedSession ??= CreateSummary("session-1", Preparations.LastOrDefault()?.OrderNumber ?? 1);
+        return Task.FromResult(Result<ChatSessionSummary>.Ok(CreatedSession));
+    }
+
+    public Task<Result> CancelPreparationAsync(string preparationId, CancellationToken ct)
+    {
+        CancelledPreparations.Add(preparationId);
+        return Task.FromResult(Result.Ok());
+    }
+
+    public async IAsyncEnumerable<ChatOrderStatusChanged> SubscribeOrderStatusAsync(
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var update in _orderStatus.Reader.ReadAllAsync(ct))
+        {
+            yield return update;
+        }
+    }
+
+    public async IAsyncEnumerable<ChatEvent> SubscribeAsync(
+        string sessionId,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        SessionSubscriptionToken = ct;
+        SessionSubscriptionTokens[sessionId] = ct;
+        var channel = _sessionEvents.GetOrAdd(sessionId, static _ => Channel.CreateUnbounded<ChatEvent>());
+        await foreach (var chatEvent in channel.Reader.ReadAllAsync(ct))
+        {
+            yield return chatEvent;
+        }
+    }
+
+    public Task<Result> OpenSessionAsync(string sessionId, CancellationToken ct)
+    {
+        OpenedSessions.Add(sessionId);
+        return Task.FromResult(Result.Ok());
+    }
+
+    public Task<Result> SendPromptAsync(ChatPromptRequest request, CancellationToken ct)
+    {
+        Prompts.Add(request);
+        return PromptHandler?.Invoke(request, ct) ?? Task.FromResult(Result.Ok());
+    }
+
+    public Task<Result> CancelTurnAsync(string sessionId, CancellationToken ct) =>
+        Task.FromResult(Result.Ok());
+
+    public Task<Result> RespondToPermissionAsync(
+        string sessionId,
+        ChatPermissionResponse response,
+        CancellationToken ct)
+    {
+        PermissionResponses.Add((sessionId, response));
+        return Task.FromResult(Result.Ok());
+    }
+
+    public Task<Result> RespondToQuestionAsync(
+        string sessionId,
+        ChatQuestionResponse response,
+        CancellationToken ct)
+    {
+        QuestionResponses.Add((sessionId, response));
+        return Task.FromResult(Result.Ok());
+    }
+
+    public void PublishOrderStatus(long orderNumber) =>
+        _orderStatus.Writer.TryWrite(new ChatOrderStatusChanged(orderNumber, DateTimeOffset.UtcNow));
+
+    public void PublishSessionEvent(string sessionId, ChatEvent chatEvent)
+    {
+        var channel = _sessionEvents.GetOrAdd(sessionId, static _ => Channel.CreateUnbounded<ChatEvent>());
+        channel.Writer.TryWrite(chatEvent);
+    }
+
+    public static ChatSessionSummary CreateSummary(
+        string id,
+        long orderNumber,
+        ChatSessionStatus status = ChatSessionStatus.Idle,
+        bool lastTurnCompleted = false,
+        ChatCapabilities? capabilities = null) =>
+        new(
+            id,
+            orderNumber,
+            "profile-1",
+            "Test agent",
+            $"external-{id}",
+            id,
+            status,
+            lastTurnCompleted,
+            capabilities ?? new ChatCapabilities(true, true, true, true, false, false, true, false, false, false, false, false),
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow);
 }
 
 public sealed class FakeOrderApi : IOrderApi
@@ -201,6 +360,8 @@ public sealed class TestBed
 
     public FakeWorkspaceApi Workspace { get; } = new();
 
+    public FakeChatApi Chat { get; } = new();
+
     public KitchenShellState Shell { get; } = new();
 
     public OperationFeedState Feed { get; } = new(new FakeOperationApi(), new FakeEvents());
@@ -209,13 +370,94 @@ public sealed class TestBed
 
     public TestBed()
     {
-        BoardState = new OrderBoardState(Board, Orders, Refs, Workspace, Feed);
+        BoardState = new OrderBoardState(Board, Orders, Refs, Workspace, Chat, Feed);
     }
 
 }
 
 public class OrderBoardStateTests
 {
+    [Fact]
+    public void OrderChatStatus_UsesProductPriorityAndReportsUnavailableSessions()
+    {
+        var session = FakeChatApi.CreateSummary("idle", 1);
+        Assert.Equal(OrderChatActivity.SessionsIdle, OrderChatStatus.FromSessions([session]).Activity);
+        Assert.Equal(OrderChatActivity.NoSessions, OrderChatStatus.FromSessions([]).Activity);
+        Assert.Equal(
+            OrderChatActivity.Completed,
+            OrderChatStatus.FromSessions([session with { LastTurnCompleted = true }]).Activity);
+        Assert.Equal(
+            OrderChatActivity.Working,
+            OrderChatStatus.FromSessions([
+                session with { LastTurnCompleted = true },
+                session with { Status = ChatSessionStatus.Working }
+            ]).Activity);
+        Assert.Equal(
+            OrderChatActivity.NeedsPermission,
+            OrderChatStatus.FromSessions([
+                session with { Status = ChatSessionStatus.Working },
+                session with { Status = ChatSessionStatus.NeedsPermission }
+            ]).Activity);
+        Assert.Equal(
+            OrderChatActivity.NeedsQuestion,
+            OrderChatStatus.FromSessions([
+                session with { Status = ChatSessionStatus.NeedsPermission },
+                session with { Status = ChatSessionStatus.NeedsQuestion }
+            ]).Activity);
+
+        var unavailable = OrderChatStatus.FromSessions([
+            session with
+            {
+                Status = ChatSessionStatus.Unavailable,
+                Capabilities = session.Capabilities with
+                {
+                    SessionHistoryReplay = false,
+                    SessionResume = false
+                }
+            }
+        ]);
+        Assert.True(unavailable.HasUnavailableSession);
+        Assert.Contains("cannot be restored", unavailable.Explanation);
+    }
+
+    [Fact]
+    public async Task ChatStatusRefresh_IsTargetedAndOlderResultsCannotOverwriteNewerResults()
+    {
+        var firstRefresh = new TaskCompletionSource<Result<IReadOnlyList<ChatSessionSummary>>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var call = 0;
+        var chat = new FakeChatApi
+        {
+            ListHandler = (_, _) => Interlocked.Increment(ref call) switch
+            {
+                1 => Task.FromResult(Result<IReadOnlyList<ChatSessionSummary>>.Ok([])),
+                2 => firstRefresh.Task,
+                _ => Task.FromResult(Result<IReadOnlyList<ChatSessionSummary>>.Ok([
+                    FakeChatApi.CreateSummary("permission", 1, ChatSessionStatus.NeedsPermission)
+                ]))
+            }
+        };
+        var state = new OrderBoardState(
+            new FakeBoardApi(),
+            new FakeOrderApi(),
+            new FakeRefsApi(),
+            new FakeWorkspaceApi(),
+            chat,
+            new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
+        await state.LoadAsync(CancellationToken.None);
+
+        var stale = state.RefreshChatStatusAsync(1, CancellationToken.None);
+        await state.RefreshChatStatusAsync(1, CancellationToken.None);
+        firstRefresh.SetResult(Result<IReadOnlyList<ChatSessionSummary>>.Ok([
+            FakeChatApi.CreateSummary("completed", 1, lastTurnCompleted: true)
+        ]));
+        await stale;
+        await state.RefreshChatStatusAsync(2, CancellationToken.None);
+
+        Assert.Equal(OrderChatActivity.NeedsPermission, state.GetChatStatus(1).Activity);
+        Assert.Equal(new long[] { 1, 1, 1 }, chat.ListedOrders);
+    }
+
     [Fact]
     public async Task LoadAsync_ClearsLoadingForFailureCancellationAndExceptionAndRetries()
     {
@@ -233,6 +475,7 @@ public class OrderBoardStateTests
             new FakeOrderApi(),
             new FakeRefsApi(),
             new FakeWorkspaceApi(),
+            new FakeChatApi(),
             new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
         await state.LoadAsync(CancellationToken.None);
@@ -269,6 +512,7 @@ public class OrderBoardStateTests
             new FakeOrderApi(),
             new FakeRefsApi(),
             new FakeWorkspaceApi(),
+            new FakeChatApi(),
             new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
         await state.LoadAsync(CancellationToken.None);
@@ -396,6 +640,7 @@ public class OrderBoardStateTests
             new FakeOrderApi(),
             refs,
             new FakeWorkspaceApi(),
+            new FakeChatApi(),
             new OperationFeedState(new FakeOperationApi(), new FakeEvents()));
 
         Assert.False(await state.OpenStartDialogAsync(2));
@@ -438,6 +683,376 @@ public class OrderBoardStateTests
         Assert.False(started);
         Assert.Equal(1, bed.Board.GetCalls);
         Assert.Contains("No bench available.", bed.BoardState.ActionError);
+    }
+}
+
+public sealed class OrderChatStateTests
+{
+    [Fact]
+    public void TranscriptMatchesStreamedUserEchoAndBoundsRetainedContent()
+    {
+        var transcript = new ChatTranscript();
+        transcript.AddUserMessage("Inspect the project");
+
+        transcript.AppendMessage(new ChatMessageChunk(
+            "session-1",
+            DateTimeOffset.UtcNow,
+            "agent-echo",
+            ChatMessageRole.User,
+            "Inspect the project",
+            true));
+
+        var echoed = Assert.Single(transcript.Messages);
+        Assert.Equal("agent-echo", echoed.Id);
+        Assert.False(echoed.IsPending);
+
+        for (var index = 0; index < 270; index++)
+        {
+            transcript.AddUserMessage(new string('x', 40_000));
+        }
+
+        Assert.Equal(256, transcript.Messages.Count);
+        Assert.All(transcript.Messages, message => Assert.True(message.Text.Length <= 32 * 1024));
+    }
+
+    [Fact]
+    public void TranscriptIgnoresDuplicateEventsFromARepeatedSubscription()
+    {
+        var transcript = new ChatTranscript();
+        var chunk = new ChatMessageChunk(
+            "session-1",
+            DateTimeOffset.UtcNow,
+            "message-1",
+            ChatMessageRole.Agent,
+            "The answer",
+            false);
+
+        Assert.True(transcript.TryAcceptEvent(chunk));
+        transcript.AppendMessage(chunk);
+        Assert.False(transcript.TryAcceptEvent(chunk));
+
+        Assert.Equal("The answer", Assert.Single(transcript.Messages).Text);
+    }
+
+    [Fact]
+    public void TranscriptCombinesChunksWithOneMessageIdentity()
+    {
+        var transcript = new ChatTranscript();
+        transcript.AppendMessage(new ChatMessageChunk(
+            "session-1",
+            DateTimeOffset.UtcNow,
+            "message-1",
+            ChatMessageRole.Agent,
+            "Working ",
+            false));
+        transcript.AppendMessage(new ChatMessageChunk(
+            "session-1",
+            DateTimeOffset.UtcNow,
+            "message-1",
+            ChatMessageRole.Agent,
+            "on it.",
+            true));
+
+        var message = Assert.Single(transcript.Messages);
+        Assert.Equal("Working on it.", message.Text);
+        Assert.False(message.IsPending);
+    }
+
+    [Fact]
+    public void MarkdownParserRecognizesCommonStreamingChatFormatting()
+    {
+        var blocks = ChatMarkdownParser.Parse(
+            "# Summary\n\nUse **bold**, *emphasis*, `code`, and [docs](https://example.com).\n\n- item\n1. step\n> quote\n\n```csharp\nvar value = 1;\n```");
+
+        Assert.Equal(6, blocks.Count);
+        Assert.Equal(ChatMarkdownBlockKind.Heading, blocks[0].Kind);
+        Assert.Equal(1, blocks[0].Level);
+        Assert.Contains(blocks[1].Runs, run => run.Style == ChatMarkdownRunStyle.Strong && run.Text == "bold");
+        Assert.Contains(blocks[1].Runs, run => run.Style == ChatMarkdownRunStyle.Emphasis && run.Text == "emphasis");
+        Assert.Contains(blocks[1].Runs, run => run.Style == ChatMarkdownRunStyle.Code && run.Text == "code");
+        Assert.Contains(blocks[1].Runs, run =>
+            run.Style == ChatMarkdownRunStyle.Link
+            && run.Text == "docs"
+            && run.LinkTarget == "https://example.com");
+        Assert.Contains(ChatMarkdownParser.ParseInline("snake_case"),
+            run => run.Style == ChatMarkdownRunStyle.Plain && run.Text == "snake_case");
+        Assert.Equal(ChatMarkdownBlockKind.UnorderedListItem, blocks[2].Kind);
+        Assert.Equal(ChatMarkdownBlockKind.OrderedListItem, blocks[3].Kind);
+        Assert.Equal(1, blocks[3].Number);
+        Assert.Equal(ChatMarkdownBlockKind.Quote, blocks[4].Kind);
+        Assert.Equal(ChatMarkdownBlockKind.Code, blocks[5].Kind);
+        Assert.Equal("csharp", blocks[5].CodeLanguage);
+        Assert.Equal("var value = 1;", blocks[5].CodeText);
+    }
+
+    [Fact]
+    public async Task SelectingAnotherSessionCancelsOnlyThePreviousEventSubscription()
+    {
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([
+                    FakeChatApi.CreateSummary("session-1", 42),
+                    FakeChatApi.CreateSummary("session-2", 42)
+                ]))
+        };
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+
+        await state.SelectSessionAsync("session-1", CancellationToken.None);
+        await WaitUntilAsync(() => api.SessionSubscriptionTokens.ContainsKey("session-1"));
+        await state.SelectSessionAsync("session-2", CancellationToken.None);
+        await WaitUntilAsync(() => api.SessionSubscriptionTokens.ContainsKey("session-2"));
+
+        Assert.True(api.SessionSubscriptionTokens["session-1"].IsCancellationRequested);
+        Assert.False(api.SessionSubscriptionTokens["session-2"].IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task LoadOrderListsSessionsAndProfilesWithoutStartingAnAgent()
+    {
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([
+                    FakeChatApi.CreateSummary("existing", 42)
+                ]))
+        };
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+
+        Assert.Single(state.Sessions);
+        Assert.Single(state.Profiles);
+        Assert.Equal("profile-1", state.SelectedProfile?.Id);
+        Assert.Null(state.SelectedSession);
+        Assert.Empty(api.OpenedSessions);
+        Assert.Empty(api.Preparations);
+    }
+
+    [Fact]
+    public async Task CancelledRestoreWarningDisposesPreparationWithoutCreatingSession()
+    {
+        var api = new FakeChatApi
+        {
+            Preparation = new ChatSessionPreparation(
+                "prepare-warning",
+                new ChatCapabilities(false, true, true, true, false, false, true, false, false, false, false, false),
+                "Earlier messages cannot be replayed.")
+        };
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+
+        var prepared = await state.PrepareNewSessionAsync(CancellationToken.None);
+        Assert.True(prepared.IsSuccess);
+        await state.CancelPreparationAsync(CancellationToken.None);
+
+        Assert.Equal("prepare-warning", Assert.Single(api.CancelledPreparations));
+        Assert.Empty(api.Creations);
+        Assert.Null(state.Preparation);
+    }
+
+    [Fact]
+    public async Task CreatedSessionStreamsMessagesAndSendsPrompt()
+    {
+        var api = new FakeChatApi();
+        api.ListHandler = (_, _) => Task.FromResult(
+            Result<IReadOnlyList<ChatSessionSummary>>.Ok(
+                api.CreatedSession is { } created ? [created] : []));
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        Assert.True((await state.PrepareNewSessionAsync(CancellationToken.None)).IsSuccess);
+        Assert.True(await state.CreatePreparedSessionAsync(false, CancellationToken.None));
+        Assert.Equal("session-1", state.SelectedSession?.Id);
+        Assert.Equal("session-1", Assert.Single(api.OpenedSessions));
+
+        api.PublishSessionEvent("session-1", new ChatMessageChunk(
+            "session-1",
+            DateTimeOffset.UtcNow,
+            "agent-message",
+            ChatMessageRole.Agent,
+            "Ready.",
+            true));
+        await WaitUntilAsync(() => state.SelectedTranscript?.Messages.Count == 1);
+
+        state.PromptDraft = "  Inspect the failing test  ";
+        Assert.True(await state.SendPromptAsync(CancellationToken.None));
+
+        var prompt = Assert.Single(api.Prompts);
+        Assert.Equal("Inspect the failing test", prompt.Text);
+        Assert.Equal("", state.PromptDraft);
+        Assert.Contains(state.SelectedTranscript!.Messages, message => message.Text == "Inspect the failing test");
+    }
+
+    [Fact]
+    public async Task CompletingPromptAfterSwitchingSessionsPreservesTheNewSessionDraft()
+    {
+        var first = FakeChatApi.CreateSummary("first-session", 42);
+        var second = FakeChatApi.CreateSummary("second-session", 42);
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([first, second]))
+        };
+        api.GetSessionHandler = (sessionId, _) => Task.FromResult(
+            Result<ChatSessionSummary>.Ok(sessionId == first.Id ? first : second));
+        var promptCompletion = new TaskCompletionSource<Result>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        api.PromptHandler = (_, _) => promptCompletion.Task;
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        await state.SelectSessionAsync(first.Id, CancellationToken.None);
+        state.PromptDraft = "Prompt for first session";
+        var sending = state.SendPromptAsync(CancellationToken.None);
+        var firstTranscript = state.SelectedTranscript!;
+
+        await state.SelectSessionAsync(second.Id, CancellationToken.None);
+        state.PromptDraft = "Draft for second session";
+        promptCompletion.SetResult(Result.Ok());
+        Assert.True(await sending);
+
+        Assert.Contains(firstTranscript.Messages, message => message.Text == "Prompt for first session");
+        Assert.Empty(state.SelectedTranscript!.Messages);
+        Assert.Equal("Draft for second session", state.PromptDraft);
+    }
+
+    [Fact]
+    public async Task DisposeCancelsOwnedSessionEventSubscription()
+    {
+        var api = new FakeChatApi();
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        Assert.True((await state.PrepareNewSessionAsync(CancellationToken.None)).IsSuccess);
+        Assert.True(await state.CreatePreparedSessionAsync(false, CancellationToken.None));
+        await WaitUntilAsync(() => api.SessionSubscriptionToken.CanBeCanceled);
+
+        await state.DisposeAsync();
+
+        Assert.True(api.SessionSubscriptionToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task StructuredQuestionSelectionsAreSubmittedAndRemoved()
+    {
+        var capabilities = new ChatCapabilities(
+            true, true, true, true, false, false, true, true, false, false, false, false);
+        var api = new FakeChatApi
+        {
+            CreatedSession = FakeChatApi.CreateSummary(
+                "question-session",
+                42,
+                capabilities: capabilities)
+        };
+        api.ListHandler = (_, _) => Task.FromResult(
+            Result<IReadOnlyList<ChatSessionSummary>>.Ok(
+                api.CreatedSession is { } created ? [created] : []));
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        Assert.True((await state.PrepareNewSessionAsync(CancellationToken.None)).IsSuccess);
+        Assert.True(await state.CreatePreparedSessionAsync(false, CancellationToken.None));
+
+        var request = new ChatQuestionRequest(
+            "question-session",
+            DateTimeOffset.UtcNow,
+            "question-1",
+            "Choose options",
+            [
+                new ChatQuestionField("features", "Features", ["A", "B"], true),
+                new ChatQuestionField("base", "Base", ["main", "develop"], false)
+            ]);
+        api.PublishSessionEvent("question-session", request);
+        await WaitUntilAsync(() => state.SelectedTranscript?.Questions.Count == 1);
+        state.ToggleQuestionOption(request, "features", "A");
+        state.ToggleQuestionOption(request, "features", "B");
+        state.ToggleQuestionOption(request, "features", "A");
+        state.ToggleQuestionOption(request, "base", "main");
+        state.ToggleQuestionOption(request, "base", "develop");
+
+        await state.RespondToQuestionAsync(request, CancellationToken.None);
+
+        var response = Assert.Single(api.QuestionResponses).Response;
+        Assert.Equal(new[] { "B" }, response.Answers["features"]);
+        Assert.Equal(new[] { "develop" }, response.Answers["base"]);
+        Assert.Empty(state.SelectedTranscript!.Questions);
+    }
+
+    [Fact]
+    public async Task PermissionResponseIsSentAndRemovedFromTranscript()
+    {
+        var capabilities = new ChatCapabilities(
+            true, true, true, true, false, false, true, false, false, false, false, false);
+        var api = new FakeChatApi
+        {
+            CreatedSession = FakeChatApi.CreateSummary(
+                "permission-session",
+                42,
+                capabilities: capabilities)
+        };
+        api.ListHandler = (_, _) => Task.FromResult(
+            Result<IReadOnlyList<ChatSessionSummary>>.Ok(
+                api.CreatedSession is { } created ? [created] : []));
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        Assert.True((await state.PrepareNewSessionAsync(CancellationToken.None)).IsSuccess);
+        Assert.True(await state.CreatePreparedSessionAsync(false, CancellationToken.None));
+
+        var request = new ChatPermissionRequest(
+            "permission-session",
+            DateTimeOffset.UtcNow,
+            "permission-1",
+            "Run tests",
+            "The agent wants to run the test suite.",
+            [new ChatPermissionOption("allow", "Allow")]);
+        api.PublishSessionEvent("permission-session", request);
+        await WaitUntilAsync(() => state.SelectedTranscript?.Permissions.Count == 1);
+
+        await state.RespondToPermissionAsync(request, "allow", CancellationToken.None);
+
+        Assert.Equal(
+            ("permission-session", new ChatPermissionResponse("permission-1", "allow")),
+            Assert.Single(api.PermissionResponses));
+        Assert.Empty(state.SelectedTranscript!.Permissions);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
     }
 }
 
@@ -881,7 +1496,7 @@ public class SettingsStateTests
             GetHandler = _ => Task.FromResult(
                 Result<AppSettings>.Fail(KitchenErrorCode.Unexpected, "Temporary failure."))
         };
-        var state = new SettingsState(new FakeSetupApi(null), appSettings);
+        var state = new SettingsState(new FakeSetupApi(null), appSettings, new FakeAgentProfilesApi());
 
         await state.LoadAsync(CancellationToken.None);
         Assert.False(state.IsLoading);
@@ -906,7 +1521,7 @@ public class SettingsStateTests
     public async Task SaveAsync_SendsNullForBlankCommands()
     {
         var appSettings = new FakeAppSettingsApi();
-        var state = new SettingsState(new FakeSetupApi(null), appSettings)
+        var state = new SettingsState(new FakeSetupApi(null), appSettings, new FakeAgentProfilesApi())
         {
             EditorCommand = "  ",
             TerminalCommand = "  "
@@ -925,12 +1540,45 @@ public class SettingsStateTests
         {
             SaveResult = Result.Fail(KitchenErrorCode.Unexpected, "Settings could not be saved.")
         };
-        var state = new SettingsState(new FakeSetupApi(null), appSettings);
+        var state = new SettingsState(new FakeSetupApi(null), appSettings, new FakeAgentProfilesApi());
 
         var saved = await state.SaveAsync();
 
         Assert.False(saved);
         Assert.Equal("Settings could not be saved.", state.SaveError);
+    }
+
+    [Fact]
+    public async Task SaveAgentProfileAsync_PassesArgumentsAsSeparateValues()
+    {
+        var agentProfiles = new FakeAgentProfilesApi();
+        var state = new SettingsState(new FakeSetupApi(null), new FakeAppSettingsApi(), agentProfiles)
+        {
+            AgentProfileName = "Local agent",
+            AgentExecutablePath = "/usr/bin/agent",
+            AgentArguments = "--mode\nsafe value"
+        };
+
+        Assert.True(await state.SaveAgentProfileAsync());
+        var profile = Assert.Single(agentProfiles.SavedProfiles);
+        Assert.Equal(new[] { "--mode", "safe value" }, profile.Arguments);
+        Assert.Equal(profile.Id, state.SelectedAgentProfileId);
+        Assert.Null(state.AgentProfileError);
+    }
+
+    [Fact]
+    public async Task RemoveAgentProfileAsync_ClearsTheSelectedProfile()
+    {
+        var agentProfiles = new FakeAgentProfilesApi();
+        var profile = new AgentProfile("profile", "Agent", "agent", []);
+        await agentProfiles.SaveAsync(profile, CancellationToken.None);
+        var state = new SettingsState(new FakeSetupApi(null), new FakeAppSettingsApi(), agentProfiles);
+        state.EditAgentProfile(profile);
+
+        Assert.True(await state.RemoveAgentProfileAsync(profile.Id));
+        Assert.Empty(state.AgentProfiles);
+        Assert.Empty(state.SelectedAgentProfileId);
+        Assert.Empty(state.AgentProfileName);
     }
 }
 
@@ -1006,6 +1654,8 @@ public sealed class FakeKitchenRuntime : IKitchenRuntime
 {
     public IAppSettingsApi Settings => null!;
 
+    public IAgentProfilesApi AgentProfiles => null!;
+
     public Func<CancellationToken, Task<Result<IReadOnlyList<RecentKitchen>>>>? RecentHandler { get; set; }
 
     public Task<KitchenOpenResult> OpenKitchenAsync(string folderPath, CancellationToken ct) =>
@@ -1049,6 +1699,41 @@ public sealed class FakeAppSettingsApi : IAppSettingsApi
     {
         LastSaved = settings;
         return Task.FromResult(SaveResult);
+    }
+}
+
+public sealed class FakeAgentProfilesApi : IAgentProfilesApi
+{
+    private readonly List<AgentProfile> _profiles = [];
+
+    public IReadOnlyList<AgentProfile> Profiles
+    {
+        get => _profiles;
+        set
+        {
+            _profiles.Clear();
+            _profiles.AddRange(value);
+        }
+    }
+
+    public IReadOnlyList<AgentProfile> SavedProfiles => _profiles;
+
+    public Task<Result<IReadOnlyList<AgentProfile>>> ListAsync(CancellationToken ct) =>
+        Task.FromResult(Result<IReadOnlyList<AgentProfile>>.Ok(_profiles.ToArray()));
+
+    public Task<Result<AgentProfile>> SaveAsync(AgentProfile profile, CancellationToken ct)
+    {
+        _profiles.RemoveAll(existing => existing.Id == profile.Id);
+        _profiles.Add(profile);
+        return Task.FromResult(Result<AgentProfile>.Ok(profile));
+    }
+
+    public Task<Result> RemoveAsync(string id, CancellationToken ct)
+    {
+        var removed = _profiles.RemoveAll(profile => profile.Id == id) > 0;
+        return Task.FromResult(removed
+            ? Result.Ok()
+            : Result.Fail(KitchenErrorCode.AgentProfileNotFound, "Not found."));
     }
 }
 

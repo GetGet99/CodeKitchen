@@ -6,6 +6,7 @@ using CodeKitchen.Application.Domain.Operations;
 using CodeKitchen.Application.Domain.Orders;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Orders;
+using CodeKitchen.Contracts.Agents;
 using CodeKitchen.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -21,8 +22,8 @@ public class StorageTestBase : IDisposable
         KitchenDbPath = Path.Combine(Root, "kitchen.db");
 
         PathLayout = new TestPathLayout(Path.Combine(Root, "global.db"));
-        new SqliteSchemaMigrator(PathLayout.GlobalDatabasePath, "Migrations.Global", 2).Migrate();
-        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2).Migrate();
+        new SqliteSchemaMigrator(PathLayout.GlobalDatabasePath, "Migrations.Global", 3).Migrate();
+        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 3).Migrate();
         Factory = new SqliteUnitOfWorkFactory(KitchenDbPath);
         Registry = new SqliteKitchenRegistry(PathLayout);
     }
@@ -92,6 +93,104 @@ public class AppSettingsStoreTests : StorageTestBase
     }
 }
 
+public class AgentProfileStoreTests : StorageTestBase
+{
+    [Fact]
+    public async Task SaveAndList_PreservesArgumentsAndOrdering()
+    {
+        var store = new SqliteAgentProfileStore(PathLayout);
+        var first = new AgentProfile("first", "First", "/agents/first", ["--mode", "safe value"]);
+        var second = new AgentProfile("second", "Second", "/agents/second", []);
+
+        await store.SaveAsync(first, CancellationToken.None);
+        await store.SaveAsync(second, CancellationToken.None);
+        await store.SaveAsync(first with { DisplayName = "Renamed" }, CancellationToken.None);
+
+        var profiles = await store.ListAsync(CancellationToken.None);
+        Assert.Collection(
+            profiles,
+            profile =>
+            {
+                Assert.Equal("first", profile.Id);
+                Assert.Equal("Renamed", profile.DisplayName);
+                Assert.Equal(new[] { "--mode", "safe value" }, profile.Arguments);
+            },
+            profile => Assert.Equal("second", profile.Id));
+    }
+
+    [Fact]
+    public async Task Remove_ReportsWhetherProfileExisted()
+    {
+        var store = new SqliteAgentProfileStore(PathLayout);
+        await store.SaveAsync(new AgentProfile("agent", "Agent", "agent", []), CancellationToken.None);
+
+        Assert.True(await store.RemoveAsync("agent", CancellationToken.None));
+        Assert.False(await store.RemoveAsync("agent", CancellationToken.None));
+        Assert.Empty(await store.ListAsync(CancellationToken.None));
+    }
+}
+
+public class ChatSessionRepositoryTests : StorageTestBase
+{
+    [Fact]
+    public async Task InsertAndUpdate_PersistsOnlySessionMetadata()
+    {
+        await WriteSetupAsync();
+        var orderNumber = await InsertOrderAsync();
+        var createdAt = DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000);
+        var updatedAt = createdAt.AddMinutes(1);
+        var capabilities = new ChatCapabilities(
+            true, true, false, true, false, true, true, false, true, false, false, false);
+        var session = new ChatSessionRecord(
+            "session-1",
+            orderNumber,
+            "profile-1",
+            "Local agent",
+            "external-1",
+            "New chat",
+            ChatSessionStatus.Creating,
+            false,
+            capabilities,
+            createdAt,
+            createdAt);
+
+        await using (var uow = await Factory.BeginAsync(false, CancellationToken.None))
+        {
+            await uow.ChatSessions.InsertAsync(session, CancellationToken.None);
+            await uow.CommitAsync(CancellationToken.None);
+        }
+
+        var completed = session with
+        {
+            Title = "Implementation",
+            Status = ChatSessionStatus.Idle,
+            LastTurnCompleted = true,
+            UpdatedAt = updatedAt
+        };
+        await using (var uow = await Factory.BeginAsync(false, CancellationToken.None))
+        {
+            await uow.ChatSessions.UpdateAsync(completed, CancellationToken.None);
+            await uow.CommitAsync(CancellationToken.None);
+        }
+
+        await using var read = await Factory.BeginAsync(true, CancellationToken.None);
+        var loaded = await read.ChatSessions.GetAsync(session.Id, CancellationToken.None);
+        Assert.Equal(completed, loaded);
+        Assert.Equal(
+            new[] { completed },
+            await read.ChatSessions.ListByOrderAsync(orderNumber, CancellationToken.None));
+    }
+
+    private async Task<long> InsertOrderAsync()
+    {
+        await using var uow = await Factory.BeginAsync(false, CancellationToken.None);
+        var order = Order.CreatePlanned("Session metadata", DateTimeOffset.UtcNow).Value!;
+        var orderNumber = await uow.Orders.InsertAsync(order, CancellationToken.None);
+        await uow.CommitAsync(CancellationToken.None);
+        return orderNumber;
+    }
+}
+
 public class ConnectionTests : StorageTestBase
 {
     [Fact]
@@ -147,8 +246,8 @@ public class MigrationTests : StorageTestBase
     [Fact]
     public void KitchenMigrations_ApplyFromEmptyDatabase_AndIdempotent()
     {
-        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2).Migrate();
-        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2).Migrate();
+        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 3).Migrate();
+        new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 3).Migrate();
         Assert.True(File.Exists(KitchenDbPath));
     }
 
@@ -160,9 +259,24 @@ public class MigrationTests : StorageTestBase
     }
 
     [Fact]
+    public async Task ChatSessionMigration_ConstrainsStatusAndScopesExternalIdentityToProfile()
+    {
+        await WriteSetupAsync();
+        var orderId = await InsertPlannedOrderAsync();
+        using var connection = SqliteConnectionFactory.Open(KitchenDbPath);
+        InsertChatSession(connection, "one", orderId, "profile-a", "external-1", "Idle");
+        InsertChatSession(connection, "two", orderId, "profile-b", "external-1", "Idle");
+
+        Assert.Throws<SqliteException>(() =>
+            InsertChatSession(connection, "three", orderId, "profile-a", "external-1", "Idle"));
+        Assert.Throws<SqliteException>(() =>
+            InsertChatSession(connection, "four", orderId, "profile-a", null, "Unsupported"));
+    }
+
+    [Fact]
     public void RefusesNewerSchema()
     {
-        var migrator = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2);
+        var migrator = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 3);
         migrator.Migrate();
 
         using var connection = SqliteConnectionFactory.Open(KitchenDbPath);
@@ -170,8 +284,40 @@ public class MigrationTests : StorageTestBase
         command.CommandText = "INSERT INTO schema_migrations (version, applied_at) VALUES (99, 0);";
         command.ExecuteNonQuery();
 
-        var newer = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 2);
+        var newer = new SqliteSchemaMigrator(KitchenDbPath, "Migrations.Kitchen", 3);
         Assert.Throws<InvalidOperationException>(() => newer.Migrate());
+    }
+
+    private async Task<long> InsertPlannedOrderAsync()
+    {
+        await using var uow = await Factory.BeginAsync(false, CancellationToken.None);
+        var order = Order.CreatePlanned("Chat metadata", DateTimeOffset.UtcNow).Value!;
+        var orderId = await uow.Orders.InsertAsync(order, CancellationToken.None);
+        await uow.CommitAsync(CancellationToken.None);
+        return orderId;
+    }
+
+    private static void InsertChatSession(
+        SqliteConnection connection,
+        string id,
+        long orderId,
+        string profileId,
+        string? externalId,
+        string status)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO chat_sessions (
+                id, order_id, agent_profile_id, agent_profile_name, external_session_id,
+                title, status, created_at, updated_at
+            ) VALUES ($id, $orderId, $profileId, 'Agent', $externalId, 'Chat', $status, 0, 0);
+            """;
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$orderId", orderId);
+        command.Parameters.AddWithValue("$profileId", profileId);
+        command.Parameters.AddWithValue("$externalId", (object?)externalId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$status", status);
+        command.ExecuteNonQuery();
     }
 }
 
