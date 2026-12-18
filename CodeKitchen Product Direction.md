@@ -6,7 +6,7 @@ It's what the internet called "software factory." But we are not really making a
 
 But I'll design the product in my own terms rather than jumping into the hook line.
 
-I'll make comparsion against other project that I have: UnoVibe. WWWe previously have UnoVibe project that is basically OpenCode chat wrapper `/mnt/Data/Codes/UnoVibe/wt-develop/`.
+I'll make comparsion against other project that I have: UnoVibe. WWWe previously have UnoVibe project that is basically OpenCode chat wrapper `/mnt/Data/Codes/UnoVibe/`.
 
 
 ## Problem: Agents work take time
@@ -30,8 +30,7 @@ Another way that they solve the problem is remote workspace, but I won't mention
 I manage worktrees by myself. Code editors like Cursor allows me to spawn chats within the workspace level. 
 
 ```
-➜  UnoVibe ls
-wt-1  wt-2  wt-3  wt-4  wt-develop
+UnoVibe: wt-1  wt-2  wt-3  wt-4  wt-develop
 ```
 
 This works very well at first. As I parallelize more, I just create more worktrees. However, it stopped scaling due to cognitive workload.
