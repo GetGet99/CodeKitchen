@@ -34,6 +34,21 @@ Uno/WinUI controls.
 - Pages raise transient success toasts after successful actions. Long-running mutations use
   `OperationFeedState`, which remains active when the route changes.
 
+## Gallery
+
+- The Gallery (`CodeKitchen.FE/Gallery/`) is a launch-switch-only catalogue (`--gallery`,
+  `--gallery=<section>`, `CODEKITCHEN_GALLERY`). It builds no hosting provider, opens no kitchen,
+  and calls no feature API; samples are DTO records fed to the real shared and feature components,
+  and events terminate in the gallery-local event log.
+- Adding a shared or feature component, a `KitchenMetrics` token, a `KitchenTheme` role, or a new
+  enum value that changes presentation requires a Gallery sample in the same change.
+- A component branch that cannot be reached from the Gallery needs a stated reason in the pull
+  request, not silent omission.
+- Sample data stays deterministic and fake: fixed timestamps, titles labelled as samples, and
+  paths under a `gallery` folder. Never reference a real path, `DateTimeOffset.Now`, or a
+  developer-machine value.
+- Gallery sections never depend on Contracts APIs beyond DTO types, on Hosting, or on any adapter.
+
 ## Dialogs and forms
 
 - Use awaited, window-bound `ContentDialog`s for forms and confirmations. Keep form content in typed

@@ -37,7 +37,6 @@ namespace CodeKitchen.FE.Pages;
                 <RowDefinition />
                 <RowDefinition Height=Auto />
                 <RowDefinition Height=Auto />
-                <RowDefinition Height=Auto />
             </>>
                 <ScrollViewer Grid.Row=0 Padding=`KitchenMetrics.PageInsets`
                               Visibility=`Vis(Shell.CurrentPage != KitchenPage.ChatSession)` VerticalScrollMode=Auto
@@ -50,35 +49,14 @@ namespace CodeKitchen.FE.Pages;
                     chatContentHost = <ContentControl HorizontalContentAlignment=Stretch
                                                       VerticalContentAlignment=Stretch />
                 </Border>
-                <Border Grid.Row=1 Visibility=`Vis(feed.IsRunning)` Background=`theme.AttentionSurface.Value`
-                        CornerRadius=`KitchenMetrics.InformationCornerRadius` Padding=`KitchenMetrics.CardInsets`
-                        Margin=`new Thickness(KitchenMetrics.PageInset,0,KitchenMetrics.PageInset,KitchenMetrics.CompactGap)`>
-                    <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
-                        <ProgressRing Width=`KitchenMetrics.ProgressIndicatorSize`
-                                      Height=`KitchenMetrics.ProgressIndicatorSize` IsActive=true />
-                        <TextBlock Text=`feed.CurrentLabel` VerticalAlignment=Center />
-                    </StackPanel>
+                <Border Grid.Row=1 Margin=`new Thickness(KitchenMetrics.PageInset,0,KitchenMetrics.PageInset,KitchenMetrics.CompactGap)`>
+                    <OperationFeedBanner IsRunning=`feed.IsRunning` CurrentLabel=`feed.CurrentLabel`
+                                         ErrorMessage=`feed.ErrorMessage` LogTail=`feed.LogTail`
+                                         ShowLog=`feed.ShowLog`
+                                         LogToggleRequested+=`ToggleOperationLog` />
                 </Border>
-            <Border Grid.Row=2 Visibility=`Vis(feed.ErrorMessage is not null)` Background=`theme.CriticalSurface.Value`
-                        CornerRadius=`KitchenMetrics.InformationCornerRadius` Padding=`KitchenMetrics.CardInsets`
-                        Margin=`new Thickness(KitchenMetrics.PageInset,0,KitchenMetrics.PageInset,KitchenMetrics.CompactGap)`>
-                    <StackPanel Spacing=`KitchenMetrics.InlineGap`>
-                        <TextBlock Text=`feed.ErrorMessage` TextWrapping=Wrap />
-                        <Button Content=`feed.ShowLog ? "Hide log" : "Show log"` AutomationProperties.AutomationId="OperationLogToggle"
-                                HorizontalAlignment=Left
-                                @Click+=`feed.ShowLog = !feed.ShowLog` />
-                        <TextBox Visibility=`Vis(feed.ShowLog && feed.LogTail is not null)` Text=`feed.LogTail`
-                                 AcceptsReturn=true IsReadOnly=true MinHeight=120 />
-                    </StackPanel>
-                </Border>
-                <Border Grid.Row=3 Visibility=`Vis(toasts.LatestMessage is not null)`
-                        Background=`theme.InformationSurface.Value`
-                        BorderBrush=`theme.InformationStroke.Value` BorderThickness=1
-                        CornerRadius=`KitchenMetrics.InformationCornerRadius` Padding=`KitchenMetrics.CardInsets`
-                        Margin=`new Thickness(KitchenMetrics.PageInset,0,KitchenMetrics.PageInset,KitchenMetrics.CompactGap)`
-                        AutomationProperties.LiveSetting=Polite>
-                    <TextBlock Text=`toasts.LatestMessage` AutomationProperties.LiveSetting=Polite
-                               AutomationProperties.Name=`toasts.LatestMessage` TextWrapping=Wrap />
+                <Border Grid.Row=2 Margin=`new Thickness(KitchenMetrics.PageInset,0,KitchenMetrics.PageInset,KitchenMetrics.CompactGap)`>
+                    <ToastBanner Message=`toasts.LatestMessage` />
                 </Border>
             </Grid>
         </NavigationView>
@@ -137,6 +115,12 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     }
 
     private static Visibility Vis(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
+
+    private Task ToggleOperationLog()
+    {
+        feed.ShowLog = !feed.ShowLog;
+        return Task.CompletedTask;
+    }
 
     public async Task ActivateCurrentPageAsync() =>
         await NavigateAsync(Shell.CurrentPage, Shell.SelectedOrderNumber, Shell.SelectedChatSessionId);

@@ -30,6 +30,8 @@ global using CodeKitchen.FE.Features.Chat.Components;
 global using CodeKitchen.FE.Features.Orders.Components;
 global using CodeKitchen.FE.Features.Benches.Components;
 global using CodeKitchen.FE.Features.Orders.Forms;
+global using CodeKitchen.FE.Features.Benches.Forms;
+global using CodeKitchen.FE.Gallery;
 global using CodeKitchen.FE.Pages;
 global using CodeKitchen.FE.Pages.Shell;
 global using CodeKitchen.FE.State;

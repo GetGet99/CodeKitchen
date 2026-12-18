@@ -419,6 +419,14 @@ After the first vertical slice establishes the actual patterns:
 - Remove conflicting implementation examples and stale UI-specific rules from the high-level design.
 - Keep markdown lines below 150 characters and run `scripts/validate-markdown-lines.sh`.
 
+## Gallery maintenance
+
+The Gallery in `CodeKitchen.FE/Gallery/` is the browsable catalogue of these contracts: launch it
+with `--gallery=<section>` to review every component state against deterministic fake DTOs, with
+no kitchen open and no backend call. Adding a component, token, theme role, or presentation-changing
+enum value requires a Gallery sample in the same change; see the Gallery section of
+`agents-doc/ui-design-system.md` and `Gallery High Level Design.md`.
+
 ## Definition of done
 
 - All v0 pages use the approved visual tokens and Fluent control behavior.

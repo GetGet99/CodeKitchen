@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using CodeKitchen.FE.Composition;
+using CodeKitchen.FE.Gallery;
 
 namespace CodeKitchen.FE;
 
@@ -7,14 +8,22 @@ public partial class App : global::Microsoft.UI.Xaml.Application
 {
     private ServiceProvider? _provider;
     private KitchenUiComposition? _currentUi;
+    private GalleryComposition? _gallery;
     private Task? _startupTask;
+    private readonly GalleryLaunchOptions _launch;
 
     /// <summary>
     /// Initializes the singleton application object. This is the first line of authored code
     /// executed, and as such is the logical equivalent of main() or WinMain().
     /// </summary>
     public App()
+        : this(GalleryLaunchOptions.Disabled)
     {
+    }
+
+    public App(GalleryLaunchOptions launch)
+    {
+        _launch = launch;
         this.InitializeComponent();
     }
 
@@ -32,6 +41,15 @@ public partial class App : global::Microsoft.UI.Xaml.Application
 
         mainWindow.SetWindowIcon();
         mainWindow.Activate();
+
+        if (_launch.IsGallery)
+        {
+            _gallery = new GalleryComposition(_launch, new WindowDialogService(mainWindow));
+            mainWindow.Closed += (_, _) => _gallery?.Dispose();
+            mainWindow.Child = _gallery.CreateShell();
+            return;
+        }
+
         _startupTask = InitializeUiAsync(mainWindow);
     }
 

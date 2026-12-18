@@ -17,5 +17,7 @@
   <ItemGroup>
     <Compile Include="..\..\CodeKitchen.FE\State\*.cs" Link="State/%(Filename)%(Extension)" />
     <Compile Include="..\..\CodeKitchen.FE\Features\Chat\Components\ChatMarkdownParser.cs" Link="Features\Chat\Components\ChatMarkdownParser.cs" />
+    <Compile Include="..\..\CodeKitchen.FE\Gallery\GalleryLaunchOptions.cs" Link="Gallery\GalleryLaunchOptions.cs" />
+    <Compile Include="..\..\CodeKitchen.FE\Gallery\GallerySampleData.cs" Link="Gallery\GallerySampleData.cs" />
   </ItemGroup>
 </Project>

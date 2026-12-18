@@ -1,3 +1,4 @@
+using CodeKitchen.FE.Gallery;
 using Uno.UI.Hosting;
 
 namespace CodeKitchen.FE;
@@ -9,8 +10,10 @@ internal class Program
     {
         App.InitializeLogging();
 
+        var launch = GalleryLaunchOptions.Parse(args,
+            Environment.GetEnvironmentVariable("CODEKITCHEN_GALLERY"));
         var host = UnoPlatformHostBuilder.Create()
-            .App(() => new App())
+            .App(() => new App(launch))
             .UseX11()
             .UseLinuxFrameBuffer()
             .UseMacOS()

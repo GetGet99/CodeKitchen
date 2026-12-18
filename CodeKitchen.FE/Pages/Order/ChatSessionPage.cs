@@ -77,84 +77,26 @@ namespace CodeKitchen.FE.Pages.Order;
                                 Visibility=`Vis(chat.SelectedSession is not null && chat.SelectedTranscript is not null)`>
                         foreach (var message in `chat.SelectedTranscript is { } transcript ? (IEnumerable<ChatTimelineItem>)transcript.Messages.Reactive : Array.Empty<ChatTimelineItem>()`; `message.Id`) {
                             if (`message.Speaker == "Status"`) {
-                                <StackPanel Margin=`new Thickness(0,KitchenMetrics.CompactGap,0,KitchenMetrics.CompactGap)`
-                                            Spacing=`KitchenMetrics.InlineGap`>
-                                    <Border BorderBrush=`theme.Divider.Value`
-                                            BorderThickness=`new Thickness(0,1,0,0)` />
-                                    <TextBlock Text=`message.Text` FontSize=11
-                                               Foreground=`theme.SecondaryText.Value`
-                                               HorizontalAlignment=Center
-                                               IsTextSelectionEnabled=true />
-                                </StackPanel>
+                                <ChatTurnDivider Text=`message.Text` />
                             } else {
                                 if (`message.Tool is not null`) {
                                     <ChatToolActivityCard Activity=`message.Tool!` />
                                 } else {
-                                    <Border Padding=`KitchenMetrics.CardInsets`
-                                            Background=`theme.InformationSurface.Value`
-                                            BorderBrush=`message.Speaker == "You" ? theme.Accent.Value : theme.InformationStroke.Value`
-                                            BorderThickness=`message.Speaker == "You" ? new Thickness(1) : new Thickness(0)`
-                                            CornerRadius=`KitchenMetrics.InformationCornerRadius`
-                                            MaxWidth=`KitchenMetrics.ContentMaxWidth`
-                                            HorizontalAlignment=`message.Speaker == "You" ? HorizontalAlignment.Right : HorizontalAlignment.Left`>
-                                        <StackPanel Spacing=`KitchenMetrics.InlineGap`>
-                                            <TextBlock Text=`message.Speaker`
-                                                       Foreground=`message.Speaker == "You" ? theme.Accent.Value : theme.SecondaryText.Value`
-                                                       FontSize=11 FontWeight=`FontWeights.SemiBold` />
-                                            <ChatMarkdownText Markdown=`message.Text`
-                                                              AutomationPrefix=`$"ChatMessage_{message.Id}"` />
-                                        </StackPanel>
-                                    </Border>
+                                    <ChatMessageBubble Speaker=`message.Speaker` Text=`message.Text`
+                                                       AutomationPrefix=`$"ChatMessage_{message.Id}"` />
                                 }
                             }
                         }
                         foreach (var permission in `chat.SelectedTranscript is { } transcript ? (IEnumerable<ChatPermissionRequest>)transcript.Permissions.Reactive : Array.Empty<ChatPermissionRequest>()`; `permission.RequestId`) {
-                            <StackPanel Spacing=`KitchenMetrics.CompactGap`
-                                        MaxWidth=`KitchenMetrics.ContentMaxWidth`
-                                        HorizontalAlignment=Left>
-                                <TextBlock Text=`permission.Title` FontWeight=`FontWeights.SemiBold`
-                                           TextWrapping=Wrap />
-                                <TextBlock Text=`permission.Description ?? ""` TextWrapping=Wrap />
-                                if (`chat.SelectedSession?.Capabilities.PermissionResponse == true`) {
-                                    <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`>
-                                        foreach (var option in `permission.Options`; `option.Id`) {
-                                            <Button Content=`option.Label`
-                                                    AutomationProperties.AutomationId=`$"ChatPermission_{permission.RequestId}_{option.Id}"`
-                                                    @Click+=`await RespondToPermissionAsync(permission, option.Id)` />
-                                        }
-                                    </StackPanel>
-                                } else {
-                                    <TextBlock Text="This client cannot answer this permission request."
-                                               TextWrapping=Wrap />
-                                }
-                            </StackPanel>
+                            <ChatPermissionCard Request=`permission`
+                                                CanRespond=`chat.SelectedSession?.Capabilities.PermissionResponse == true`
+                                                OptionChosen+=`RespondToPermissionAsync` />
                         }
                         foreach (var question in `chat.SelectedTranscript is { } transcript ? (IEnumerable<ChatQuestionView>)transcript.Questions.Reactive : Array.Empty<ChatQuestionView>()`; `question.Request.RequestId`) {
-                            <StackPanel Spacing=`KitchenMetrics.CompactGap`
-                                        MaxWidth=`KitchenMetrics.ContentMaxWidth`
-                                        HorizontalAlignment=Left>
-                                <TextBlock Text=`question.Request.Title` FontWeight=`FontWeights.SemiBold` />
-                                if (`chat.SelectedSession?.Capabilities.StructuredQuestionResponse == true`) {
-                                    foreach (var field in `question.Request.Fields`; `field.Id`) {
-                                        <StackPanel Spacing=`KitchenMetrics.InlineGap`>
-                                            <TextBlock Text=`field.Prompt` TextWrapping=Wrap />
-                                            <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`>
-                                                foreach (var option in `field.Options`; `option`) {
-                                                    <Button Content=`QuestionOptionText(question, field.Id, option)`
-                                                            AutomationProperties.AutomationId=`$"ChatQuestion_{question.Request.RequestId}_{field.Id}_{option}"`
-                                                            @Click+=`chat.ToggleQuestionOption(question.Request, field.Id, option)` />
-                                                }
-                                            </StackPanel>
-                                        </StackPanel>
-                                    }
-                                    <Button Content="Submit answers"
-                                            AutomationProperties.AutomationId=`$"ChatQuestionSubmit_{question.Request.RequestId}"`
-                                            @Click+=`await RespondToQuestionAsync(question.Request)` />
-                                } else {
-                                    <TextBlock Text="This client cannot answer this question."
-                                               TextWrapping=Wrap />
-                                }
-                            </StackPanel>
+                            <ChatQuestionCard Question=`question`
+                                              CanRespond=`chat.SelectedSession?.Capabilities.StructuredQuestionResponse == true`
+                                              OptionToggled+=`ToggleQuestionOptionAsync`
+                                              SubmitRequested+=`RespondToQuestionAsync` />
                         }
                     </StackPanel>
                     <TextBlock Text="Finished orders are read-only. CodeKitchen does not store chat transcripts."
@@ -255,11 +197,10 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
             ? "Not history-restorable. The agent may resume its context, but earlier messages cannot be replayed. CodeKitchen does not store transcripts."
             : "Not history-restorable. This session cannot be restored after its agent connection closes. CodeKitchen does not store transcripts.";
 
-    private static string QuestionOptionText(ChatQuestionView question, string fieldId, string option)
+    private Task ToggleQuestionOptionAsync(ChatQuestionRequest request, string fieldId, string option)
     {
-        var selected = question.Answers.TryGetValue(fieldId, out var answers)
-            && answers.Contains(option, StringComparer.Ordinal);
-        return selected ? $"✓ {option}" : option;
+        chat.ToggleQuestionOption(request, fieldId, option);
+        return Task.CompletedTask;
     }
 
     private Task BackToOrderAsync() =>

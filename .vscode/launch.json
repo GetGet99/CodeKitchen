@@ -15,6 +15,23 @@
       "cwd": "${workspaceFolder}/CodeKitchen.FE",
       "console": "internalConsole",
       "stopAtEntry": false
+    },
+    {
+      "name": "CodeKitchen Gallery",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build-desktop",
+      "program": "${workspaceFolder}/CodeKitchen.FE/bin/Debug/net11.0-desktop/CodeKitchen.dll",
+      "args": [
+        "--gallery"
+      ],
+      "launchSettingsProfile": "CodeKitchen (Desktop)",
+      "env": {
+        "DOTNET_MODIFIABLE_ASSEMBLIES": "debug"
+      },
+      "cwd": "${workspaceFolder}/CodeKitchen.FE",
+      "console": "internalConsole",
+      "stopAtEntry": false
     }
   ]
 }
