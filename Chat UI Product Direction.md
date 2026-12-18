@@ -37,11 +37,6 @@ hard to follow in a live turn:
   area), a truncated transcript, and question answers submitted with nothing
   selected.
 
-The Gallery does not catch these gaps: its tool samples pair each kind with
-exactly one status, its question sample never shows a selection, its
-configuration sample never shows a changed value, and no sample renders the
-chat page chrome (header, composer, banners) in any state.
-
 ## 2. Goals
 
 - A live turn can be followed without touching the scrollbar, and the view
@@ -133,10 +128,11 @@ chat page chrome (header, composer, banners) in any state.
   context and that earlier messages cannot be replayed, and it does not push
   the transcript down on every visit.
 - Generic configuration pickers render only when the session advertises the
-  capability and supplies options. Changing a selection must not reflow the
-  transcript; the picker's busy state is scoped to the picker being applied
-  (or the group behaviour is explained in place); the current value is
-  discernible without opening the picker.
+  capability and supplies options. A selection applies immediately without
+  reflowing the transcript. While applying, show progress at the active picker,
+  disable the other pickers, and explain the group lock in place. On failure,
+  keep the attempted value selected and show an inline error with Retry and
+  the current applied value.
 
 ### 5.3 Composer
 
@@ -190,17 +186,18 @@ any more than the incoming chunks force.
 ### 5.6 Tool activity
 
 - Collapsed by default, except a failed tool call, which presents expanded
-  (or equivalently prominent) with critical tone, icon, and the word
-  "Failed" — a failure must not require a click to discover.
+  (or equivalently prominent) with a critical icon and tone. Status is shown
+  as icon and color in the collapsed row; its text remains available to
+  assistive technology and in expanded technical details.
 - Summary and content are visually distinct regions; content is monospace,
-  scrolls horizontally instead of wrapping, and remains selectable (with a
-  copy action if the control set allows one without new dependencies).
-- The header row stays scannable: status icon/ring, kind icon whose glyph
-  actually suggests the kind (fix misleading pairings such as folder-for-move
-  and eye-for-search), one primary title line falling back title → tool name
-  → kind label, secondary tool name only when it adds information, kind and
-  status as text, and the activity time. Pending vs. in-progress must differ
-  in text, not only in progress-ring colour.
+  scrolls horizontally instead of wrapping, and remains selectable without a
+  separate copy action.
+- The collapsed header stays scannable: status icon/ring and tone, a kind
+  icon whose glyph suggests the kind, one primary title falling back title →
+  kind-specific label, and the activity time. Pending and in-progress use
+  distinct progress-ring colours. Keep exact tool name, kind, status, and call
+  ID in a "Technical details" disclosure, including when no summary or output
+  is present.
 
 ### 5.7 Turn dividers
 
@@ -276,8 +273,8 @@ tests where behaviour is involved:
 
 - **Tool activity:** every kind crossed with every status (or a justified
   representative subset argued in the PR, per Gallery rules), collapsed and
-  expanded, failed-with-content, long-line content, and each title/name
-  fallback.
+  expanded, failed-with-content, long-line content, technical details without
+  summary/output, and title/kind-label fallback.
 - **Messages:** user, agent, pending user, streaming agent, empty
   transcript, truncated transcript, and markdown samples for §5.5 (table,
   task list, nested emphasis, long code block, unsafe link, image syntax).
@@ -288,7 +285,8 @@ tests where behaviour is involved:
   state, capability-off, and resolved presentations.
 - **Page chrome:** all nine session statuses in the header, composer enabled
   and each disabled reason, stop-turn present/absent, restore-limitation
-  caution, read-only finished order, configuration picker idle/busy/changed.
+  caution, read-only finished order, configuration picker idle/applying/error
+  with retry.
 - **Entry points:** order-page session rows in representative states and the
   board aggregation precedence outcomes from §5.9.
 - **Widths and themes:** the samples above at wide and narrow widths; status

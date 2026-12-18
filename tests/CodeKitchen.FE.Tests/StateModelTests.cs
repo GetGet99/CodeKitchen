@@ -69,7 +69,8 @@ public sealed class FakeChatApi : IChatApi
 
     public List<(string SessionId, ChatConfigurationSetting Setting)> ConfigurationChanges { get; } = [];
 
-    public Func<ChatConfigurationSetting, IReadOnlyList<ChatConfigurationOption>>? ConfigurationOptionHandler { get; set; }
+    public Func<string, ChatConfigurationSetting, CancellationToken, Task<Result<IReadOnlyList<ChatConfigurationOption>>>>?
+        ConfigurationHandler { get; set; }
 
     public ChatSessionPreparation Preparation { get; set; } = new(
         "preparation-1",
@@ -162,8 +163,12 @@ public sealed class FakeChatApi : IChatApi
         CancellationToken ct)
     {
         ConfigurationChanges.Add((sessionId, setting));
-        return Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(
-            ConfigurationOptionHandler?.Invoke(setting) ?? ConfigurationOptions));
+        if (ConfigurationHandler is { } handler)
+        {
+            return handler(sessionId, setting, ct);
+        }
+
+        return Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(ConfigurationOptions));
     }
 
     public Task<Result> RespondToPermissionAsync(
@@ -922,14 +927,19 @@ public sealed class OrderChatStateTests
             "configured-session",
             42,
             capabilities: capabilities);
+        var configurationRejected = true;
         var api = new FakeChatApi
         {
             ListHandler = (_, _) => Task.FromResult(
                 Result<IReadOnlyList<ChatSessionSummary>>.Ok([session])),
             GetSessionHandler = (_, _) => Task.FromResult(Result<ChatSessionSummary>.Ok(session)),
             ConfigurationOptions = options,
-            ConfigurationOptionHandler = setting =>
-                [options[0] with { CurrentValue = setting.Value }]
+            ConfigurationHandler = (_, setting, _) => Task.FromResult(configurationRejected
+                ? Result<IReadOnlyList<ChatConfigurationOption>>.Fail(
+                    KitchenErrorCode.AgentStartupFailed,
+                    "Configuration was rejected.")
+                : Result<IReadOnlyList<ChatConfigurationOption>>.Ok(
+                    [options[0] with { CurrentValue = setting.Value }]))
         };
         var profiles = new FakeAgentProfilesApi
         {
@@ -941,12 +951,35 @@ public sealed class OrderChatStateTests
         await state.SelectSessionAsync(session.Id, CancellationToken.None);
 
         Assert.Equal("model-1", Assert.Single(state.ConfigurationOptions).CurrentValue);
-        await state.SetConfigurationOptionAsync("model", "model-2", CancellationToken.None);
+        Assert.False(await state.SetConfigurationOptionAsync("model", "model-2", CancellationToken.None));
+        Assert.Equal("model", state.FailedConfigurationId);
+        Assert.NotNull(state.ConfigurationError);
+        Assert.Null(state.ApplyingConfigurationId);
+        Assert.Equal("model-1", Assert.Single(state.ConfigurationOptions).CurrentValue);
 
-        var changed = Assert.Single(api.ConfigurationChanges);
+        configurationRejected = false;
+        Assert.True(await state.SetConfigurationOptionAsync("model", "model-2", CancellationToken.None));
+
+        Assert.Equal(2, api.ConfigurationChanges.Count);
+        var changed = api.ConfigurationChanges[^1];
         Assert.Equal(session.Id, changed.SessionId);
         Assert.Equal(new ChatConfigurationSetting("model", "model-2"), changed.Setting);
         Assert.Equal("model-2", Assert.Single(state.ConfigurationOptions).CurrentValue);
+        Assert.Null(state.FailedConfigurationId);
+        Assert.Null(state.ConfigurationError);
+
+        var deferredConfiguration =
+            new TaskCompletionSource<Result<IReadOnlyList<ChatConfigurationOption>>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+        api.ConfigurationHandler = (_, _, _) => deferredConfiguration.Task;
+        var pendingChange = state.SetConfigurationOptionAsync("model", "model-1", CancellationToken.None);
+        Assert.Equal("model", state.ApplyingConfigurationId);
+        Assert.False(await state.SetConfigurationOptionAsync("model", "model-2", CancellationToken.None));
+        deferredConfiguration.SetResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(
+            [options[0] with { CurrentValue = "model-1" }]));
+        Assert.True(await pendingChange);
+        Assert.Null(state.ApplyingConfigurationId);
+        Assert.Equal("model-1", Assert.Single(state.ConfigurationOptions).CurrentValue);
     }
 
     [Fact]

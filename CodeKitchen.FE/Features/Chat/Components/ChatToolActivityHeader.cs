@@ -11,30 +11,25 @@ namespace CodeKitchen.FE.Features.Chat.Components;
         <ColumnDefinition />
         <ColumnDefinition Width=Auto />
     </>>
-        <ProgressRing Width=14 Height=14 IsActive=true
-                      Foreground=`ToolStatusBrush(Activity.Status)`
-                      Visibility=`Vis(IsToolBusy(Activity.Status))`
-                      VerticalAlignment=Center />
-        <SymbolGlyph Symbol=`ToolStatusSymbol(Activity.Status)`
-                     FontSize=`KitchenMetrics.CompactIconSize`
-                     Foreground=`ToolStatusBrush(Activity.Status)`
-                     Visibility=`Vis(!IsToolBusy(Activity.Status))`
-                     VerticalAlignment=Center />
-        <StackPanel Grid.Column=1 Orientation=Horizontal VerticalAlignment=Center>
+        <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
+                    VerticalAlignment=Center>
+            if (`IsToolBusy(Activity.Status)`) {
+                <ProgressRing Width=14 Height=14 IsActive=true
+                              Foreground=`ToolStatusBrush(Activity.Status)` />
+            } else {
+                <SymbolGlyph Symbol=`ToolStatusSymbol(Activity.Status)`
+                             FontSize=`KitchenMetrics.CompactIconSize`
+                             Foreground=`ToolStatusBrush(Activity.Status)` />
+            }
+        </StackPanel>
+        <StackPanel Grid.Column=1 VerticalAlignment=Center>
             <SymbolGlyph Symbol=`ToolKindSymbol(Activity.Kind)`
                          FontSize=`KitchenMetrics.CompactIconSize`
-                         Foreground=`theme.SecondaryText.Value!`
-                         VerticalAlignment=Center />
+                         Foreground=`theme.SecondaryText.Value!` />
         </StackPanel>
-        <StackPanel Grid.Column=2 Spacing=`KitchenMetrics.InlineGap` VerticalAlignment=Center>
-            <TextBlock Text=`ToolTitle(Activity)` FontWeight=`FontWeights.SemiBold`
-                       TextTrimming=CharacterEllipsis />
-            <TextBlock Text=`Activity.ToolName ?? ""`
-                       Foreground=`theme.SecondaryText.Value`
-                       FontSize=11
-                       Visibility=`Vis(HasToolNameLine(Activity))` />
-        </StackPanel>
-        <TextBlock Grid.Column=3 Text=`ToolMetadata(Activity)`
+        <TextBlock Grid.Column=2 Text=`ToolTitle(Activity)` FontWeight=`FontWeights.SemiBold`
+                   TextTrimming=CharacterEllipsis />
+        <TextBlock Grid.Column=3 Text=`ActivityTime(Activity)`
                    Foreground=`theme.SecondaryText.Value`
                    HorizontalAlignment=Right VerticalAlignment=Center
                    TextTrimming=CharacterEllipsis />
@@ -44,17 +39,11 @@ public sealed partial class ChatToolActivityHeader : IQuickMarkupComponent<UIEle
 {
     private KitchenTheme theme = KitchenTheme.Global;
 
-    private static Visibility Vis(bool condition) =>
-        condition ? Visibility.Visible : Visibility.Collapsed;
-
     internal static string AccessibilityName(ChatToolActivity activity)
     {
-        var toolName = HasToolNameLine(activity) ? $", {activity.ToolName}" : "";
+        var toolName = string.IsNullOrWhiteSpace(activity.ToolName) ? "" : $", {activity.ToolName}";
         return $"{ToolKindLabel(activity.Kind)}: {ToolTitle(activity)}{toolName}, {ToolStatusText(activity.Status)}";
     }
-
-    private static string ToolMetadata(ChatToolActivity activity) =>
-        $"{ToolKindLabel(activity.Kind)} · {ToolStatusText(activity.Status)} · {ActivityTime(activity)}";
 
     internal static string ActivityTime(ChatToolActivity activity) =>
         activity.At.ToLocalTime().ToString("t");
@@ -65,14 +54,29 @@ public sealed partial class ChatToolActivityHeader : IQuickMarkupComponent<UIEle
     private static string ToolTitle(ChatToolActivity activity) =>
         !string.IsNullOrWhiteSpace(activity.Title)
             ? activity.Title
-            : !string.IsNullOrWhiteSpace(activity.ToolName)
-                ? activity.ToolName
-                : ToolKindFallback(activity.Kind);
+            : ToolKindFallback(activity.Kind);
 
-    private static bool HasToolNameLine(ChatToolActivity activity) =>
-        !string.IsNullOrWhiteSpace(activity.ToolName)
-        && !string.IsNullOrWhiteSpace(activity.Title)
-        && !string.Equals(activity.ToolName, activity.Title, StringComparison.Ordinal);
+    internal static string TechnicalDetails(ChatToolActivity activity)
+    {
+        var details = new List<string>();
+        if (!string.IsNullOrWhiteSpace(activity.ToolName))
+        {
+            details.Add($"Tool: {activity.ToolName}");
+        }
+
+        if (activity.Kind is not null)
+        {
+            details.Add($"Kind: {ToolKindLabel(activity.Kind)}");
+        }
+
+        details.Add($"Status: {ToolStatusText(activity.Status)}");
+        if (!string.IsNullOrWhiteSpace(activity.ToolCallId))
+        {
+            details.Add($"Call ID: {activity.ToolCallId}");
+        }
+
+        return string.Join(" · ", details);
+    }
 
     private static string ToolKindLabel(ChatToolKind? kind) => kind switch
     {

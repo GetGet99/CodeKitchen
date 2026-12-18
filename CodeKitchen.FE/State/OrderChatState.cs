@@ -59,6 +59,7 @@ public sealed record ChatQuestionItem(
     bool IsPreparingSession;
     bool IsSending;
     string? ApplyingConfigurationId;
+    string? FailedConfigurationId;
     string PromptDraft = "";
     string? ErrorMessage;
     string? ActionError;
@@ -76,6 +77,7 @@ public partial class OrderChatState : IAsyncDisposable
     private readonly Dictionary<string, SessionSubscription> _subscriptions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _draftsBySession = new(StringComparer.Ordinal);
     private long _loadGeneration;
+    private long _configurationGeneration;
     private bool _disposed;
 
     public OrderChatState(IChatApi chat, IAgentProfilesApi profilesApi)
@@ -91,8 +93,6 @@ public partial class OrderChatState : IAsyncDisposable
     public ObservableCollection<ChatConfigurationOption> ConfigurationOptions { get; } = [];
 
     public ChatSessionPreparation? Preparation { get; private set; }
-
-    public bool IsUpdatingConfiguration => ApplyingConfigurationId is not null;
 
     public ChatComposerDisabledReason ComposerDisabledReason => ChatComposerPresentation.ComposerReason(
         SelectedSession?.Status,
@@ -111,6 +111,7 @@ public partial class OrderChatState : IAsyncDisposable
     public async Task LoadOrderAsync(long orderNumber, bool canCreateSessions, CancellationToken ct)
     {
         var generation = Interlocked.Increment(ref _loadGeneration);
+        ResetConfigurationUpdate();
         var orderChanged = OrderNumber != orderNumber;
         if (orderChanged || !canCreateSessions)
         {
@@ -351,8 +352,7 @@ public partial class OrderChatState : IAsyncDisposable
             ErrorMessage = null;
             ActionError = null;
             ComposerError = null;
-            ConfigurationError = null;
-            ApplyingConfigurationId = null;
+            ResetConfigurationUpdate();
             return;
         }
 
@@ -362,13 +362,13 @@ public partial class OrderChatState : IAsyncDisposable
             PromptDraft = _draftsBySession.GetValueOrDefault(sessionId, "");
             await StopSubscriptionAsync(previous.Id);
             ConfigurationOptions.Clear();
-            ApplyingConfigurationId = null;
+            ResetConfigurationUpdate();
         }
         else if (session.Status is ChatSessionStatus.Unavailable or ChatSessionStatus.Interrupted)
         {
             await StopSubscriptionAsync(sessionId);
             ConfigurationOptions.Clear();
-            ApplyingConfigurationId = null;
+            ResetConfigurationUpdate();
         }
 
         SelectedSession = session;
@@ -377,6 +377,7 @@ public partial class OrderChatState : IAsyncDisposable
         ActionError = null;
         ComposerError = null;
         ConfigurationError = null;
+        FailedConfigurationId = null;
         if (!CanCreateSessions || _subscriptions.ContainsKey(sessionId))
         {
             return;
@@ -501,7 +502,7 @@ public partial class OrderChatState : IAsyncDisposable
         }
     }
 
-    public async Task SetConfigurationOptionAsync(
+    public async Task<bool> SetConfigurationOptionAsync(
         string optionId,
         string value,
         CancellationToken ct)
@@ -510,25 +511,42 @@ public partial class OrderChatState : IAsyncDisposable
             || !session.Capabilities.AgentConfigurationOptions
             || ApplyingConfigurationId is not null)
         {
-            return;
+            return false;
         }
 
+        var currentOption = ConfigurationOptions.FirstOrDefault(option => option.Id == optionId);
+        if (currentOption?.CurrentValue == value)
+        {
+            ConfigurationError = null;
+            FailedConfigurationId = null;
+            return true;
+        }
+
+        var generation = Interlocked.Increment(ref _configurationGeneration);
         ApplyingConfigurationId = optionId;
         ConfigurationError = null;
+        FailedConfigurationId = null;
         try
         {
             var result = await _chat.SetConfigurationOptionAsync(
                 session.Id,
                 new ChatConfigurationSetting(optionId, value),
                 ct);
-            if (result.IsSuccess && SelectedSession?.Id == session.Id)
+            if (generation != Volatile.Read(ref _configurationGeneration)
+                || SelectedSession?.Id != session.Id)
             {
-                ReplaceConfigurationOptions(result.Value!);
+                return false;
             }
-            else if (!result.IsSuccess)
+
+            if (!result.IsSuccess)
             {
                 ConfigurationError = KitchenErrorFormatter.Format(result.Error!);
+                FailedConfigurationId = optionId;
+                return false;
             }
+
+            ReplaceConfigurationOptions(result.Value!);
+            return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -536,12 +554,30 @@ public partial class OrderChatState : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            ConfigurationError = ex.Message;
+            if (generation == Volatile.Read(ref _configurationGeneration)
+                && SelectedSession?.Id == session.Id)
+            {
+                ConfigurationError = ex.Message;
+                FailedConfigurationId = optionId;
+            }
+
+            return false;
         }
         finally
         {
-            ApplyingConfigurationId = null;
+            if (generation == Volatile.Read(ref _configurationGeneration))
+            {
+                ApplyingConfigurationId = null;
+            }
         }
+    }
+
+    private void ResetConfigurationUpdate()
+    {
+        Interlocked.Increment(ref _configurationGeneration);
+        ApplyingConfigurationId = null;
+        FailedConfigurationId = null;
+        ConfigurationError = null;
     }
 
     public Task RespondToPermissionAsync(ChatPermissionRequest request, string optionId, CancellationToken ct) =>

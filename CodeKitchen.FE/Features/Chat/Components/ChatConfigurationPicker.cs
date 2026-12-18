@@ -2,12 +2,17 @@ namespace CodeKitchen.FE.Features.Chat.Components;
 
 [QuickMarkup("""
     required ChatConfigurationOption Option;
-    bool IsBusy;
+    required bool IsBusy;
+    required bool IsApplying;
+    string? ErrorText;
     string SelectedValue = "";
     <root>
         <StackPanel Spacing=`KitchenMetrics.InlineGap` MinWidth=190>
-            <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
-                        VerticalAlignment=Bottom>
+            <Grid ColumnSpacing=`KitchenMetrics.CompactGap` ColumnDefinitions=<>
+                <ColumnDefinition />
+                <ColumnDefinition Width=Auto />
+                <ColumnDefinition Width=Auto />
+            </>>
                 <ComboBox Header=`Option.Name`
                           ItemsSource=`Option.Values`
                           SelectedItem=`SelectedOption`
@@ -17,14 +22,29 @@ namespace CodeKitchen.FE.Features.Chat.Components;
                           AutomationProperties.AutomationId=`$"ChatConfig_{Option.Id}"`
                           ItemTemplate=template (ChatConfigurationValue? value) {
                               <TextBlock Text=`ConfigurationValueName(value)` />
-                          } />
-                <Button Content="Apply" VerticalAlignment=Bottom
-                        Visibility=`Vis(IsChanged)`
-                        IsEnabled=`!IsBusy`
-                        AutomationProperties.Name=`$"Apply {Option.Name}"`
-                        AutomationProperties.AutomationId=`$"ChatConfigApply_{Option.Id}"`
-                        @Click+=`await ApplyAsync()` />
-            </StackPanel>
+                          }
+                          @SelectionChanged+=`await ApplySelectedValueAsync()` />
+                if (`IsApplying`) {
+                    <StackPanel Grid.Column=1 Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
+                                VerticalAlignment=Center>
+                        <ProgressRing Width=16 Height=16 IsActive=true />
+                        <TextBlock Text="Applying…" VerticalAlignment=Center
+                                   Foreground=`theme.SecondaryText.Value` />
+                    </StackPanel>
+                }
+                if (`ErrorText is not null && IsChanged`) {
+                    <Button Grid.Column=2 Content="Retry" VerticalAlignment=Bottom
+                            AutomationProperties.Name=`$"Retry {Option.Name}"`
+                            AutomationProperties.AutomationId=`$"ChatConfigRetry_{Option.Id}"`
+                            @Click+=`await RetryAsync()` />
+                }
+            </Grid>
+            <TextBlock Text=`ErrorText ?? ""` TextWrapping=Wrap
+                       Foreground=`theme.Critical.Value`
+                       Visibility=`Vis(ErrorText is not null && IsChanged)` />
+            <TextBlock Text=`$"Current value: {CurrentValueName}"` TextWrapping=Wrap
+                       Foreground=`theme.SecondaryText.Value`
+                       Visibility=`Vis(ErrorText is not null && IsChanged)` />
             <TextBlock Text=`Option.Description ?? ""` TextWrapping=Wrap
                        Foreground=`theme.SecondaryText.Value`
                        Visibility=`Vis(Option.Description is not null)` />
@@ -40,7 +60,12 @@ public sealed partial class ChatConfigurationPicker : IQuickMarkupComponent<UIEl
 
     private bool IsChanged => SelectedValue != Option.CurrentValue;
 
-    public event Func<ChatConfigurationSetting, Task>? Changed;
+    private string CurrentValueName =>
+        Option.Values.FirstOrDefault(value => value.Value == Option.CurrentValue) is { } value
+            ? ConfigurationValueName(value)
+            : Option.CurrentValue;
+
+    public event Func<ChatConfigurationSetting, Task<bool>>? Changed;
 
     [QuickMarkupConstructor]
     private void Ctor()
@@ -62,9 +87,16 @@ public sealed partial class ChatConfigurationPicker : IQuickMarkupComponent<UIEl
 
     private async Task ApplyAsync()
     {
-        if (IsChanged && Changed is { } changed)
+        if (IsBusy || Changed is not { } changed)
         {
-            await changed(new ChatConfigurationSetting(Option.Id, SelectedValue));
+            return;
         }
+
+        await changed(new ChatConfigurationSetting(Option.Id, SelectedValue));
     }
+
+    private Task ApplySelectedValueAsync() =>
+        IsChanged ? ApplyAsync() : Task.CompletedTask;
+
+    private Task RetryAsync() => ApplyAsync();
 }

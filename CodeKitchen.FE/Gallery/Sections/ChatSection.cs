@@ -5,6 +5,7 @@ namespace CodeKitchen.FE.Gallery.Sections;
 
 [QuickMarkup("""
     using CodeKitchen.FE.Features.Chat;
+    string? ConfigurationSampleError;
     <root>
         <StackPanel Spacing=`KitchenMetrics.SectionGap` MaxWidth=`KitchenMetrics.ChatContentMaxWidth`>
             <PageHeading Title="Chat"
@@ -88,9 +89,10 @@ namespace CodeKitchen.FE.Gallery.Sections;
             </StackPanel>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
                 <SectionHeading Title="Chat tool activity — full kind × status matrix" />
-                <TextBlock Text="Every tool kind crossed with every status. Failed samples carry content and expand; expanders expand locally." TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
+                <TextBlock Text="Every activity exposes technical details on expansion; failed samples carry content and start expanded."
+                           TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
                 foreach (var activity in `ToolActivities`; `activity.ToolCallId`) {
-                    <ChatToolActivityCard Activity=`activity` CopyRequested+=`OnToolCopyAsync` />
+                    <ChatToolActivityCard Activity=`activity` />
                 }
             </StackPanel>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
@@ -104,7 +106,7 @@ namespace CodeKitchen.FE.Gallery.Sections;
                                                IsStreaming=`!((ChatTextItem)item).IsComplete && ((ChatTextItem)item).Role == ChatMessageRole.Agent`
                                                AutomationPrefix=`$"GalleryChatMessage_{((ChatTextItem)item).Id}"` />
                         } else if (`item is ChatToolItem`) {
-                            <ChatToolActivityCard Activity=`((ChatToolItem)item).Activity` CopyRequested+=`OnToolCopyAsync` />
+                            <ChatToolActivityCard Activity=`((ChatToolItem)item).Activity` />
                         } else if (`item is ChatTurnItem`) {
                             <ChatTurnDivider Status=`((ChatTurnItem)item).Status`
                                              Text=`((ChatTurnItem)item).Message ?? ChatTurnDivider.DefaultText(((ChatTurnItem)item).Status)`
@@ -147,13 +149,18 @@ namespace CodeKitchen.FE.Gallery.Sections;
                                     RestoreWarning="Gallery sample: earlier messages cannot be replayed in this session." />
             </StackPanel>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
-                <SectionHeading Title="ChatConfigurationPicker — idle, busy, changed" />
-                <TextBlock Text="Capability on: shown when the session advertises AgentConfigurationOptions. Change a value to reveal Apply." TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
+                <SectionHeading Title="ChatConfigurationPicker — idle, applying, retry" />
+                <TextBlock Text="Capability on: selecting a value applies it immediately. A failed change can be retried."
+                           TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
                 <WrapPanel Visibility=`Vis(CapableSession.Capabilities.AgentConfigurationOptions)`>
-                    <ChatConfigurationPicker Option=`IdleOption` IsBusy=false Changed+=`OnConfigurationChangedAsync` />
+                    <ChatConfigurationPicker Option=`IdleOption` IsBusy=false IsApplying=false
+                                             Changed+=`OnConfigurationChangedAsync` />
                 </WrapPanel>
-                <ChatConfigurationPicker Option=`BusyOption` IsBusy=true Changed+=`OnConfigurationChangedAsync` />
-                <ChatConfigurationPicker Option=`IdleOption` IsBusy=false Changed+=`OnConfigurationChangedAsync` />
+                <ChatConfigurationPicker Option=`BusyOption` IsBusy=true IsApplying=true
+                                         Changed+=`OnConfigurationChangedAsync` />
+                <ChatConfigurationPicker Option=`RetryOption` IsBusy=false IsApplying=false
+                                         ErrorText=`ConfigurationSampleError`
+                                         Changed+=`OnConfigurationRetrySampleAsync` />
                 <TextBlock Text="Capability off: the picker is hidden for a session whose summary has AgentConfigurationOptions disabled."
                            TextWrapping=Wrap Foreground=`theme.SecondaryText.Value`
                            Visibility=`Vis(!IncapableSession.Capabilities.AgentConfigurationOptions)` />
@@ -165,6 +172,7 @@ public sealed partial class ChatSection : IQuickMarkupComponent<UIElement>
 {
     private KitchenTheme theme = KitchenTheme.Global;
     private GalleryEventLog log = null!;
+    private bool _retrySampleFailed;
 
     private sealed record ComposerSample(
         string Label,
@@ -200,6 +208,7 @@ public sealed partial class ChatSection : IQuickMarkupComponent<UIElement>
     ];
     private readonly ChatConfigurationOption IdleOption = GallerySampleData.ConfigurationOption();
     private readonly ChatConfigurationOption BusyOption = GallerySampleData.ConfigurationOption("model-busy");
+    private readonly ChatConfigurationOption RetryOption = GallerySampleData.ConfigurationOption("model-retry");
     private readonly ChatSessionSummary CapableSession = GallerySampleData.SessionSummary(true);
     private readonly ChatSessionSummary IncapableSession = GallerySampleData.SessionSummary(false);
     private readonly ChatTranscript Transcript = GallerySampleData.CreateTranscript();
@@ -273,16 +282,24 @@ public sealed partial class ChatSection : IQuickMarkupComponent<UIElement>
         return Task.CompletedTask;
     }
 
-    private Task OnToolCopyAsync(ChatToolActivity activity)
-    {
-        log.Add($"Chat.ToolCopyRequested '{activity.ToolCallId}'");
-        return Task.CompletedTask;
-    }
-
-    private Task OnConfigurationChangedAsync(ChatConfigurationSetting setting)
+    private Task<bool> OnConfigurationChangedAsync(ChatConfigurationSetting setting)
     {
         log.Add($"Chat.ConfigurationChanged {setting.Id}='{setting.Value}'");
-        return Task.CompletedTask;
+        return Task.FromResult(true);
+    }
+
+    private Task<bool> OnConfigurationRetrySampleAsync(ChatConfigurationSetting setting)
+    {
+        log.Add($"Chat.ConfigurationChanged {setting.Id}='{setting.Value}'");
+        if (!_retrySampleFailed)
+        {
+            _retrySampleFailed = true;
+            ConfigurationSampleError = "Gallery sample: the configuration change failed. Retry to apply it.";
+            return Task.FromResult(false);
+        }
+
+        ConfigurationSampleError = null;
+        return Task.FromResult(true);
     }
 
     private Task OnPermissionAsync(string requestId, string optionId)

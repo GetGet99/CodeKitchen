@@ -40,13 +40,17 @@ namespace CodeKitchen.FE.Pages.Order;
                     foreach (var optionIndex in `Enumerable.Range(0, chat.ConfigurationOptions.Reactive.Count)`; `optionIndex`) {
                         <Border Margin=`new Thickness(0,0,KitchenMetrics.ControlGap,KitchenMetrics.CompactGap)`>
                             <ChatConfigurationPicker Option=`chat.ConfigurationOptions[optionIndex]`
-                                                     IsBusy=`chat.ApplyingConfigurationId == chat.ConfigurationOptions[optionIndex].Id`
+                                                     IsBusy=`chat.ApplyingConfigurationId is not null`
+                                                     IsApplying=`chat.ApplyingConfigurationId == chat.ConfigurationOptions[optionIndex].Id`
+                                                     ErrorText=`chat.FailedConfigurationId == chat.ConfigurationOptions[optionIndex].Id
+                                                         ? chat.ConfigurationError : null`
                                                      Changed+=`setting => ApplyConfigurationAsync(setting)` />
                         </Border>
                     }
                 </WrapPanel>
-                <InlineError Message=`chat.ConfigurationError ?? ""`
-                             Visibility=`Vis(chat.ConfigurationError is not null)` />
+                <TextBlock Text="Configuration choices are temporarily unavailable while a change is applying."
+                           TextWrapping=Wrap Foreground=`theme.SecondaryText.Value`
+                           Visibility=`Vis(chat.ApplyingConfigurationId is not null)` />
             </StackPanel>
             <StackPanel Grid.Row=2 Spacing=`KitchenMetrics.CompactGap`
                         Margin=`new Thickness(0,KitchenMetrics.CompactGap,0,0)`
@@ -91,8 +95,7 @@ namespace CodeKitchen.FE.Pages.Order;
                                                        IsStreaming=`!((ChatTextItem)item).IsComplete && ((ChatTextItem)item).Role == ChatMessageRole.Agent`
                                                        AutomationPrefix=`$"ChatMessage_{((ChatTextItem)item).Id}"` />
                                 } else if (`item is ChatToolItem`) {
-                                    <ChatToolActivityCard Activity=`((ChatToolItem)item).Activity`
-                                                          CopyRequested+=`CopyToolContentAsync` />
+                                    <ChatToolActivityCard Activity=`((ChatToolItem)item).Activity` />
                                 } else if (`item is ChatTurnItem`) {
                                     <ChatTurnDivider Status=`((ChatTurnItem)item).Status`
                                                      Text=`((ChatTurnItem)item).Message ?? ChatTurnDivider.DefaultText(((ChatTurnItem)item).Status)`
@@ -458,7 +461,7 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
 
     private Task CancelChatTurnAsync() => chat.CancelTurnAsync(CancellationToken.None);
 
-    private Task ApplyConfigurationAsync(ChatConfigurationSetting setting) =>
+    private Task<bool> ApplyConfigurationAsync(ChatConfigurationSetting setting) =>
         chat.SetConfigurationOptionAsync(setting.Id, setting.Value, CancellationToken.None);
 
     private async Task RespondToPermissionAsync(string requestId, string optionId)
@@ -479,19 +482,6 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
         {
             composer?.FocusInput();
         }
-    }
-
-    private Task CopyToolContentAsync(ChatToolActivity activity)
-    {
-        var content = activity.DisplayContent;
-        if (!string.IsNullOrWhiteSpace(content))
-        {
-            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(content);
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-        }
-
-        return Task.CompletedTask;
     }
 
     private Task RequestNavigationAsync(KitchenPage page, long? orderNumber) =>

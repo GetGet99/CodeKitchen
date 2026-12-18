@@ -279,12 +279,16 @@ Use `KitchenMetrics` for repeated measurements and keep simple one-use layout in
 - Keep the transcript on a full-width page with a persistent full-width composer. Align user
   messages right with accent treatment and agent messages left on the information surface.
 - Present turn stages as compact dividers and tool activity as collapsible items, distinct from
-  message bubbles. Activities without summary or output are plain rows. Show each advertised tool
-  kind, its title and name when available, and fall back from title to tool name to a kind-specific
-  label. Keep kind and status on one line, use neutral and caution progress rings for pending and
-  running tool calls, and left-align expanded details across the available width.
+  message bubbles. Keep the collapsed tool header compact: status icon and tone, kind icon, title
+  with a kind-specific fallback, and time. Convey status text to assistive technology and in the
+  expanded technical-details section, including activities without summary or output. Keep output
+  selectable and horizontally scrollable without a separate copy action. Use neutral and caution
+  progress rings for pending and running tool calls, and left-align expanded details across the
+  available width.
 - Render generic configuration selectors only when the active agent advertises the capability and
-  supplies supported options.
+  supplies supported options. Apply a selection immediately; while applying, show progress at the
+  active picker, disable the others, and explain the group lock. Keep failures inline with a retry
+  action and leave the attempted value selected.
 
 ### Benches
 

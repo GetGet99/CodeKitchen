@@ -6,8 +6,7 @@ namespace CodeKitchen.FE.Features.Chat.Components;
     required ChatToolActivity Activity;
     <root>
         <StackPanel HorizontalAlignment=Stretch>
-            if (`HasActivityDetails(Activity)`) {
-                toolExpander = <Expander AutomationProperties.AutomationId=`$"ChatTool_{Activity.ToolCallId}"`
+            toolExpander = <Expander AutomationProperties.AutomationId=`$"ChatTool_{Activity.ToolCallId}"`
                           AutomationProperties.Name=`ChatToolActivityHeader.AccessibilityName(Activity)`
                           HorizontalAlignment=Stretch
                           HorizontalContentAlignment=Stretch
@@ -23,13 +22,6 @@ namespace CodeKitchen.FE.Features.Chat.Components;
                             <Border BorderBrush=`theme.Divider.Value` BorderThickness=`new Thickness(0,1,0,0)` />
                         }
                         if (`HasToolContent(Activity)`) {
-                            <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`>
-                                <Button Content="Copy" Padding=`KitchenMetrics.IconActionPadding`
-                                        ToolTipService.ToolTip="Copy tool output"
-                                        AutomationProperties.Name="Copy tool output"
-                                        AutomationProperties.AutomationId=`$"ChatToolCopy_{Activity.ToolCallId}"`
-                                        @Click+=`await RequestCopyAsync(Activity)` />
-                            </StackPanel>
                             <ScrollViewer HorizontalScrollMode=Auto HorizontalScrollBarVisibility=Auto
                                           VerticalScrollMode=Disabled VerticalScrollBarVisibility=Disabled>
                                 <TextBlock Text=`Activity.DisplayContent ?? ""`
@@ -39,11 +31,18 @@ namespace CodeKitchen.FE.Features.Chat.Components;
                                            HorizontalAlignment=Left TextAlignment=Left />
                             </ScrollViewer>
                         }
+                        if (`HasToolSummary(Activity) || HasToolContent(Activity)`) {
+                            <Border BorderBrush=`theme.Divider.Value` BorderThickness=`new Thickness(0,1,0,0)` />
+                        }
+                        <StackPanel Spacing=`KitchenMetrics.InlineGap`>
+                            <TextBlock Text="Technical details" FontWeight=`FontWeights.SemiBold`
+                                       FontSize=11 Foreground=`theme.SecondaryText.Value` />
+                            <TextBlock Text=`ChatToolActivityHeader.TechnicalDetails(Activity)`
+                                       FontSize=11 Foreground=`theme.SecondaryText.Value`
+                                       TextWrapping=Wrap />
+                        </StackPanel>
                     </StackPanel>
                 </Expander>
-            } else {
-                <ChatToolActivityHeader Activity=`Activity` />
-            }
         </StackPanel>
     </root>
     """)]
@@ -51,8 +50,6 @@ public sealed partial class ChatToolActivityCard : IQuickMarkupComponent<UIEleme
 {
     private KitchenTheme theme = KitchenTheme.Global;
     private ChatToolStatus _previousStatus;
-
-    public event Func<ChatToolActivity, Task>? CopyRequested;
 
     [QuickMarkupConstructor]
     private void Initialize()
@@ -76,15 +73,9 @@ public sealed partial class ChatToolActivityCard : IQuickMarkupComponent<UIEleme
         }
     }
 
-    private static bool HasActivityDetails(ChatToolActivity activity) =>
-        HasToolSummary(activity) || HasToolContent(activity);
-
     private static bool HasToolSummary(ChatToolActivity activity) =>
         !string.IsNullOrWhiteSpace(activity.Summary);
 
     private static bool HasToolContent(ChatToolActivity activity) =>
         !string.IsNullOrWhiteSpace(activity.DisplayContent);
-
-    private Task RequestCopyAsync(ChatToolActivity activity) =>
-        CopyRequested is { } copy ? copy(activity) : Task.CompletedTask;
 }

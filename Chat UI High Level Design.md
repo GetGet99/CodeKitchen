@@ -116,12 +116,12 @@ CodeKitchen.FE/
       ChatMessageBubble.cs                      timestamps, pending/streaming
       ChatMarkdownText.cs                       block-container rendering
       ChatMarkdownParser.cs                     tables, tasks, nesting, strike
-      ChatToolActivityCard.cs                   failed-expanded, content scroll
-      ChatToolActivityHeader.cs                 glyph fixes, activity time
+      ChatToolActivityCard.cs                   failed-expanded, technical details
+      ChatToolActivityHeader.cs                 compact status and kind presentation
       ChatTurnDivider.cs                        tone/icon/time per outcome
       ChatPermissionCard.cs                     card surface, resolved state
       ChatQuestionCard.cs                       radio/checkbox, submit gating
-      ChatConfigurationPicker.cs                unchanged contract, per-option busy
+      ChatConfigurationPicker.cs                auto-apply, inline busy/error
   Features/Orders/Components/OrderChatStatusLabel.cs  aggregate mapper update
   Pages/Order/ChatSessionPage.cs                  chrome layout, scroll controller
   Pages/Order/OrderPage.cs                        structured rows, form reuse
@@ -132,8 +132,8 @@ CodeKitchen.FE/
 ```
 
 Components never call APIs, navigate, or resolve services. The page owns
-activation, dialogs, clipboard (tool copy), focus, and scrolling; the state
-model owns session/transcript/draft/error state and commands.
+activation, dialogs, focus, and scrolling; the state model owns
+session/transcript/draft/error state and commands.
 
 ## 5. Transcript model
 
@@ -302,10 +302,12 @@ be restored after its connection closes". It renders nothing when history
 replay is available, and never as a paragraph in the scroll stack.
 
 Configuration pickers keep their row under the header, rendered only when
-the capability is advertised and options exist. Busy state becomes
-per-option: state exposes the id currently being applied, and each picker is
-busy only when its own id matches. The closed combo already shows the
-current value, satisfying "discernible without opening".
+the capability is advertised and options exist. Selecting a value applies it
+immediately. State exposes the active option id and failed option id; the
+active picker shows progress, all pickers are disabled during the single
+in-flight update, and a short notice explains the group lock. A failure stays
+at the affected picker with an inline error and Retry; the attempted value
+remains selected. The closed combo shows the current applied value when idle.
 
 ### 7.2 Composer
 
@@ -448,19 +450,19 @@ No new package and no reflection: the parser stays hand-written in
 `ChatToolActivityCard` receives the activity plus formatted time. Failed
 tools expand on arrival: the card initializes its `Expander` expanded when
 the incoming status is `Failed` and expands on the transition into `Failed`
-(a user-collapsed failed card is not re-expanded by later updates). The
-header keeps today's structure — status icon/ring, kind glyph, primary
-title with Title → ToolName → kind-label fallback, secondary tool name only
-when distinct, `Kind · Status` text — with three fixes: misleading glyphs
-(`Move` was Folder, now `Forward`; `Search` was View, now `Find`; `Execute`
-becomes `Terminal`), the activity time added to the metadata, and Pending
-vs In progress kept distinct by text as today. Summary and content are
-visually distinct regions separated by a divider; content is monospace,
-no-wrap, horizontally scrolling, and selectable, with a copy action (icon
-button with tooltip and accessible name) raising `CopyRequested`; the page
-performs the clipboard write. A failed card additionally carries critical
-tone on its status/header and the word "Failed" as status text, so failure
-never requires a click to discover.
+(a user-collapsed failed card is not re-expanded by later updates). Every
+activity has a disclosure for technical details, even when it has no summary
+or output. The collapsed header contains the status icon/ring and tone, kind
+glyph, primary title (Title → kind-specific label), and activity time. Status
+is conveyed by icon and color; its text remains in the accessible name and
+expanded "Technical details" section. Exact tool name, kind, and call ID also
+appear in that section. Summary and content are visually
+distinct regions separated by a divider; content is monospace, no-wrap,
+horizontally scrolling, and selectable without a separate copy action.
+Misleading glyphs are corrected (`Move` uses `Forward`, `Search` uses `Find`,
+and `Execute` uses `Terminal`). Failed cards carry critical tone and the word
+"Failed" in the collapsed header, so failure never requires a click to
+discover.
 
 `ChatTurnDivider` gains required `Status` (`ChatTurnStatus`), `TimeText`,
 and nullable `Message`. Completed is Success with `CheckMark`, Failed is
@@ -552,8 +554,8 @@ pass, since the Gallery cannot host the page.
   failed-with-content expanded, long-line content, and each title/name
   fallback. The crossed data is asserted by `GalleryTests`, replacing
   today's cycling-status pairing.
-- **Chat — configuration**: `ChatConfigurationPicker` idle, busy, and
-  changed-value (Apply visible) states.
+- **Chat — configuration**: `ChatConfigurationPicker` idle, applying, and
+  failed-with-retry states.
 - **Orders**: `ChatSessionRow` in representative states (Idle, Working,
   NeedsPermission, Failed, Unavailable, closed, unrestorable badge);
   `ActiveOrderCard` across the extended activities instead of today's single
@@ -611,7 +613,7 @@ where a pure model change unblocks later work.
    permission prominence heuristic.
 6. **Reading experience** (phase 4): centered column token, bubble
    timestamps/pending/streaming states, in-progress row, turn divider
-   tones, tool fidelity (failed-expanded, content scroll/copy, glyphs,
+   tones, tool fidelity (failed-expanded, content selection, technical details, glyphs,
    time), markdown container re-architecture and parser extensions.
 7. **Gallery and verification** (phase 5): any remaining §6 samples,
    crossed-matrix assertions, the §15 manual pass, AOT publish.
