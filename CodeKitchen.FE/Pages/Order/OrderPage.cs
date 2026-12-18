@@ -74,11 +74,8 @@ namespace CodeKitchen.FE.Pages.Order;
                     <StackPanel Spacing=`KitchenMetrics.CompactGap`
                                 Visibility=`Vis(chat.Sessions.Reactive.Count > 0)`>
                         foreach (var session in `chat.Sessions.Reactive`; `session.Id`) {
-                            <Button Content=`SessionDisplayText(session)`
-                                    HorizontalContentAlignment=Left
-                                    AutomationProperties.AutomationId=`$"ChatSession_{session.Id}"`
-                                    AutomationProperties.Name=`SessionDisplayText(session)`
-                                    @Click+=`await OpenChatSessionAsync(session.Id)` />
+                            <ChatSessionRow Session=`session`
+                                            OpenRequested+=`OpenChatSessionAsync` />
                         }
                     </StackPanel>
                     <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`
@@ -156,26 +153,6 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
             ct);
     }
 
-    private static string SessionStatusText(ChatSessionStatus status) => status switch
-    {
-        ChatSessionStatus.Creating => "Starting",
-        ChatSessionStatus.Idle => "Idle",
-        ChatSessionStatus.Working => "Working",
-        ChatSessionStatus.NeedsPermission => "Permission needed",
-        ChatSessionStatus.NeedsQuestion => "Question needed",
-        ChatSessionStatus.Failed => "Failed",
-        ChatSessionStatus.Interrupted => "Interrupted",
-        ChatSessionStatus.Unavailable => "Unavailable",
-        ChatSessionStatus.Closed => "Closed",
-        _ => "Unknown"
-    };
-
-    private static string SessionDisplayText(ChatSessionSummary session)
-    {
-        var restore = session.Capabilities.SessionHistoryReplay ? "" : " · Not history-restorable";
-        return $"{session.Title} · {SessionStatusText(session.Status)} · {session.UpdatedAt.ToLocalTime():g}{restore}";
-    }
-
     private Task OpenChatSessionAsync(string sessionId) =>
         RequestNavigationAsync(KitchenPage.ChatSession, Shell.SelectedOrderNumber, sessionId);
 
@@ -193,7 +170,7 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
             var dialog = new ContentDialog
             {
                 Title = "Chat history cannot be restored",
-                Content = new TextBlock { Text = warning, TextWrapping = TextWrapping.Wrap },
+                Content = new NewChatSessionForm(chat.Profiles, chat.SelectedProfile, warning).MarkupNode,
                 PrimaryButtonText = "Continue",
                 SecondaryButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Secondary

@@ -63,6 +63,8 @@ public sealed class FakeChatApi : IChatApi
 
     public List<string> OpenedSessions { get; } = [];
 
+    public Func<string, CancellationToken, Task<Result<IReadOnlyList<ChatConfigurationOption>>>>? OpenHandler { get; set; }
+
     public IReadOnlyList<ChatConfigurationOption> ConfigurationOptions { get; set; } = [];
 
     public List<(string SessionId, ChatConfigurationSetting Setting)> ConfigurationChanges { get; } = [];
@@ -141,7 +143,8 @@ public sealed class FakeChatApi : IChatApi
         CancellationToken ct)
     {
         OpenedSessions.Add(sessionId);
-        return Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(ConfigurationOptions));
+        return OpenHandler?.Invoke(sessionId, ct)
+            ?? Task.FromResult(Result<IReadOnlyList<ChatConfigurationOption>>.Ok(ConfigurationOptions));
     }
 
     public Task<Result> SendPromptAsync(ChatPromptRequest request, CancellationToken ct)
@@ -720,7 +723,7 @@ public sealed class OrderChatStateTests
             "Inspect the project",
             true));
 
-        var echoed = Assert.Single(transcript.Messages);
+        var echoed = Assert.IsType<ChatTextItem>(Assert.Single(transcript.Items));
         Assert.Equal("agent-echo", echoed.Id);
         Assert.False(echoed.IsPending);
 
@@ -729,8 +732,9 @@ public sealed class OrderChatStateTests
             transcript.AddUserMessage(new string('x', 40_000));
         }
 
-        Assert.Equal(256, transcript.Messages.Count);
-        Assert.All(transcript.Messages, message => Assert.True(message.Text.Length <= 32 * 1024));
+        Assert.Equal(256, transcript.Items.Count);
+        Assert.True(transcript.IsTruncated);
+        Assert.All(transcript.Items.OfType<ChatTextItem>(), message => Assert.True(message.Text.Length <= 32 * 1024));
     }
 
     [Fact]
@@ -749,7 +753,7 @@ public sealed class OrderChatStateTests
         transcript.AppendMessage(chunk);
         Assert.False(transcript.TryAcceptEvent(chunk));
 
-        Assert.Equal("The answer", Assert.Single(transcript.Messages).Text);
+        Assert.Equal("The answer", Assert.IsType<ChatTextItem>(Assert.Single(transcript.Items)).Text);
     }
 
     [Fact]
@@ -771,9 +775,10 @@ public sealed class OrderChatStateTests
             "on it.",
             true));
 
-        var message = Assert.Single(transcript.Messages);
+        var message = Assert.IsType<ChatTextItem>(Assert.Single(transcript.Items));
         Assert.Equal("Working on it.", message.Text);
         Assert.False(message.IsPending);
+        Assert.True(message.IsComplete);
     }
 
     [Fact]
@@ -802,12 +807,12 @@ public sealed class OrderChatStateTests
             ChatToolStatus.Completed,
             null));
 
-        var item = Assert.Single(transcript.Messages);
-        Assert.Equal("src/Main.cs", item.Text);
-        Assert.Equal(ChatToolKind.Read, item.Tool!.Kind);
-        Assert.Equal("read_file", item.Tool.ToolName);
-        Assert.Equal("Reading project files", item.Tool.Title);
-        Assert.Equal(ChatToolStatus.Completed, item.Tool.Status);
+        var item = Assert.IsType<ChatToolItem>(Assert.Single(transcript.Items));
+        Assert.Equal("src/Main.cs", item.Activity.DisplayContent);
+        Assert.Equal(ChatToolKind.Read, item.Activity.Kind);
+        Assert.Equal("read_file", item.Activity.ToolName);
+        Assert.Equal("Reading project files", item.Activity.Title);
+        Assert.Equal(ChatToolStatus.Completed, item.Activity.Status);
     }
 
     [Fact]
@@ -835,6 +840,37 @@ public sealed class OrderChatStateTests
         Assert.Equal(ChatMarkdownBlockKind.Code, blocks[5].Kind);
         Assert.Equal("csharp", blocks[5].CodeLanguage);
         Assert.Equal("var value = 1;", blocks[5].CodeText);
+    }
+
+    [Fact]
+    public void MarkdownParserHandlesTablesTasksNestingStrikethroughImagesAndUnclosedDelimiters()
+    {
+        var blocks = ChatMarkdownParser.Parse(
+            "| Name | Value |\n| --- | --- |\n| alpha | first |\n\n- [ ] todo\n- [x] done\n\n**_nested_** and ~~gone~~ and ![alt text](https://example.com/a.png)\n\n```\nunterminated code");
+
+        var table = Assert.Single(blocks, block => block.Kind == ChatMarkdownBlockKind.Table);
+        Assert.Equal(2, table.TableHeader!.Count);
+        Assert.Equal("Name", table.TableHeader[0][0].Text);
+        Assert.Single(table.TableRows!);
+        Assert.Equal("first", table.TableRows![0][1][0].Text);
+
+        var tasks = blocks.Where(block => block.Kind == ChatMarkdownBlockKind.TaskListItem).ToArray();
+        Assert.Equal(2, tasks.Length);
+        Assert.False(tasks[0].IsChecked);
+        Assert.True(tasks[1].IsChecked);
+        Assert.Equal("todo", tasks[0].Runs[0].Text);
+
+        var paragraph = Assert.Single(blocks, block => block.Kind == ChatMarkdownBlockKind.Paragraph);
+        Assert.Contains(paragraph.Runs, run => run.Style == ChatMarkdownRunStyle.StrongEmphasis && run.Text == "nested");
+        Assert.Contains(paragraph.Runs, run => run.Style == ChatMarkdownRunStyle.Strikethrough && run.Text == "gone");
+        Assert.Contains(paragraph.Runs, run => run.Style == ChatMarkdownRunStyle.Emphasis && run.Text == "alt text");
+
+        var code = Assert.Single(blocks, block => block.Kind == ChatMarkdownBlockKind.Code);
+        Assert.Equal("unterminated code", code.CodeText);
+
+        var streamed = ChatMarkdownParser.ParseInline("still **open");
+        Assert.Contains(streamed, run => run.Text == "open" && run.Style == ChatMarkdownRunStyle.Strong);
+        Assert.DoesNotContain(streamed, run => run.Text.Contains('*'));
     }
 
     [Fact]
@@ -990,7 +1026,7 @@ public sealed class OrderChatStateTests
             ChatMessageRole.Agent,
             "Ready.",
             true));
-        await WaitUntilAsync(() => state.SelectedTranscript?.Messages.Count == 1);
+        await WaitUntilAsync(() => state.SelectedTranscript?.Items.Count == 1);
 
         state.PromptDraft = "  Inspect the failing test  ";
         Assert.True(await state.SendPromptAsync(CancellationToken.None));
@@ -998,7 +1034,7 @@ public sealed class OrderChatStateTests
         var prompt = Assert.Single(api.Prompts);
         Assert.Equal("Inspect the failing test", prompt.Text);
         Assert.Equal("", state.PromptDraft);
-        Assert.Contains(state.SelectedTranscript!.Messages, message => message.Text == "Inspect the failing test");
+        Assert.Contains(state.SelectedTranscript!.Items.OfType<ChatTextItem>(), message => message.Text == "Inspect the failing test");
     }
 
     [Fact]
@@ -1032,8 +1068,8 @@ public sealed class OrderChatStateTests
         promptCompletion.SetResult(Result.Ok());
         Assert.True(await sending);
 
-        Assert.Contains(firstTranscript.Messages, message => message.Text == "Prompt for first session");
-        Assert.Empty(state.SelectedTranscript!.Messages);
+        Assert.Contains(firstTranscript.Items.OfType<ChatTextItem>(), message => message.Text == "Prompt for first session");
+        Assert.Empty(state.SelectedTranscript!.Items);
         Assert.Equal("Draft for second session", state.PromptDraft);
     }
 
@@ -1057,7 +1093,7 @@ public sealed class OrderChatStateTests
     }
 
     [Fact]
-    public async Task StructuredQuestionSelectionsAreSubmittedAndRemoved()
+    public async Task StructuredQuestionSelectionsAreSubmittedAndRetainedResolved()
     {
         var capabilities = new ChatCapabilities(
             true, true, true, true, false, false, true, true, false, false, false, false);
@@ -1090,7 +1126,7 @@ public sealed class OrderChatStateTests
                 new ChatQuestionField("base", "Base", ["main", "develop"], false)
             ]);
         api.PublishSessionEvent("question-session", request);
-        await WaitUntilAsync(() => state.SelectedTranscript?.Questions.Count == 1);
+        await WaitUntilAsync(() => state.SelectedTranscript?.Items.OfType<ChatQuestionItem>().Count() == 1);
         state.ToggleQuestionOption(request, "features", "A");
         state.ToggleQuestionOption(request, "features", "B");
         state.ToggleQuestionOption(request, "features", "A");
@@ -1102,11 +1138,14 @@ public sealed class OrderChatStateTests
         var response = Assert.Single(api.QuestionResponses).Response;
         Assert.Equal(new[] { "B" }, response.Answers["features"]);
         Assert.Equal(new[] { "develop" }, response.Answers["base"]);
-        Assert.Empty(state.SelectedTranscript!.Questions);
+        var resolved = Assert.IsType<ChatQuestionItem>(Assert.Single(state.SelectedTranscript!.Items.OfType<ChatQuestionItem>()));
+        Assert.Equal(ChatRequestState.Resolved, resolved.State);
+        Assert.Equal(new[] { "B" }, resolved.ResolvedAnswers!["features"]);
+        Assert.Equal(new[] { "develop" }, resolved.ResolvedAnswers!["base"]);
     }
 
     [Fact]
-    public async Task PermissionResponseIsSentAndRemovedFromTranscript()
+    public async Task PermissionResponseIsSentAndRetainedResolved()
     {
         var capabilities = new ChatCapabilities(
             true, true, true, true, false, false, true, false, false, false, false, false);
@@ -1137,14 +1176,268 @@ public sealed class OrderChatStateTests
             "The agent wants to run the test suite.",
             [new ChatPermissionOption("allow", "Allow")]);
         api.PublishSessionEvent("permission-session", request);
-        await WaitUntilAsync(() => state.SelectedTranscript?.Permissions.Count == 1);
+        await WaitUntilAsync(() => state.SelectedTranscript?.Items.OfType<ChatPermissionItem>().Count() == 1);
 
         await state.RespondToPermissionAsync(request, "allow", CancellationToken.None);
 
         Assert.Equal(
             ("permission-session", new ChatPermissionResponse("permission-1", "allow")),
             Assert.Single(api.PermissionResponses));
-        Assert.Empty(state.SelectedTranscript!.Permissions);
+        var resolved = Assert.IsType<ChatPermissionItem>(Assert.Single(state.SelectedTranscript!.Items.OfType<ChatPermissionItem>()));
+        Assert.Equal(ChatRequestState.Resolved, resolved.State);
+        Assert.Equal("Allow", resolved.ResolvedOptionLabel);
+    }
+
+    [Fact]
+    public void ChatStatusPrecedenceCoversEveryStatusAndClosedContributesNothing()
+    {
+        ChatSessionSummary Session(ChatSessionStatus status, bool completed = false) =>
+            FakeChatApi.CreateSummary($"s-{status}-{completed}", 42, status, completed);
+
+        Assert.Equal(OrderChatActivity.NeedsQuestion, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.NeedsPermission), Session(ChatSessionStatus.NeedsQuestion)]).Activity);
+        Assert.Equal(OrderChatActivity.NeedsPermission, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Working), Session(ChatSessionStatus.NeedsPermission)]).Activity);
+        Assert.Equal(OrderChatActivity.Working, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Creating), Session(ChatSessionStatus.Working)]).Activity);
+        Assert.Equal(OrderChatActivity.Starting, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Failed), Session(ChatSessionStatus.Creating)]).Activity);
+        Assert.Equal(OrderChatActivity.Failed, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Interrupted), Session(ChatSessionStatus.Failed)]).Activity);
+        Assert.Equal(OrderChatActivity.Interrupted, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Unavailable), Session(ChatSessionStatus.Interrupted)]).Activity);
+        Assert.Equal(OrderChatActivity.Unavailable, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Unavailable), Session(ChatSessionStatus.Idle, completed: true)]).Activity);
+        Assert.Equal(OrderChatActivity.Completed, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Idle, completed: true)]).Activity);
+        Assert.Equal(OrderChatActivity.SessionsIdle, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Closed)]).Activity);
+        Assert.Equal(OrderChatActivity.Completed, OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Closed, completed: true)]).Activity);
+        Assert.True(OrderChatStatus.FromSessions([Session(ChatSessionStatus.Unavailable)]).HasUnavailableSession);
+        Assert.True(OrderChatStatus.FromSessions(
+            [Session(ChatSessionStatus.Working), Session(ChatSessionStatus.Unavailable)]).HasUnavailableSession);
+    }
+
+    [Fact]
+    public void TimelineKeepsChronologicalOrderAndResolvedItemsInPlace()
+    {
+        var transcript = new ChatTranscript();
+        var at = DateTimeOffset.UtcNow;
+        transcript.AppendMessage(new ChatMessageChunk("s", at, "u1", ChatMessageRole.User, "hi", true));
+        transcript.AddTurn(new ChatTurnChanged("s", at.AddSeconds(1), ChatTurnStatus.Started, null));
+        transcript.UpsertTool(new ChatToolActivity("s", at.AddSeconds(2), "t1", ChatToolKind.Read, "read", null, null, ChatToolStatus.Started, null));
+        transcript.UpsertPermission(new ChatPermissionRequest("s", at.AddSeconds(3), "p1", "Run?", null, [new ChatPermissionOption("allow", "Allow")]));
+        transcript.UpsertQuestion(new ChatQuestionRequest("s", at.AddSeconds(4), "q1", "Pick?", [new ChatQuestionField("f", "F", ["A"], false)]));
+        transcript.AppendMessage(new ChatMessageChunk("s", at.AddSeconds(5), "a1", ChatMessageRole.Agent, "answer", true));
+        transcript.AddTurn(new ChatTurnChanged("s", at.AddSeconds(6), ChatTurnStatus.Completed, null));
+
+        Assert.Equal(
+            ["u1", "turn", "tool-t1", "p1", "q1", "a1", "turn"],
+            transcript.Items.Select(item => item is ChatTurnItem ? "turn" : item.Id).ToArray());
+        Assert.Equal(at.AddSeconds(3), transcript.Items[3].At);
+
+        transcript.ResolvePermission("p1", "Allow");
+        Assert.Equal(ChatRequestState.Resolved, transcript.Items.OfType<ChatPermissionItem>().Single().State);
+        Assert.Equal("p1", transcript.Items[3].Id);
+
+        transcript.UpsertTool(new ChatToolActivity("s", at.AddSeconds(7), "t1", null, null, null, null, ChatToolStatus.Completed, null));
+        Assert.Equal("tool-t1", transcript.Items[2].Id);
+        Assert.Equal(7, transcript.Items.Count);
+    }
+
+    [Fact]
+    public void TruncationFlagIsSetExactlyAfterTheCap()
+    {
+        var transcript = new ChatTranscript();
+        for (var index = 0; index < 256; index++)
+        {
+            transcript.AddUserMessage($"message {index}");
+        }
+
+        Assert.Equal(256, transcript.Items.Count);
+        Assert.False(transcript.IsTruncated);
+
+        transcript.AddUserMessage("one too many");
+        Assert.Equal(256, transcript.Items.Count);
+        Assert.True(transcript.IsTruncated);
+    }
+
+    [Fact]
+    public async Task DraftsStayPerSessionWhenSwitching()
+    {
+        var first = FakeChatApi.CreateSummary("draft-first", 42);
+        var second = FakeChatApi.CreateSummary("draft-second", 42);
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([first, second]))
+        };
+        api.GetSessionHandler = (sessionId, _) => Task.FromResult(
+            Result<ChatSessionSummary>.Ok(sessionId == first.Id ? first : second));
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        await state.SelectSessionAsync(first.Id, CancellationToken.None);
+        state.PromptDraft = "first draft";
+
+        await state.SelectSessionAsync(second.Id, CancellationToken.None);
+        Assert.Equal("", state.PromptDraft);
+        Assert.Empty(state.SelectedTranscript!.Items);
+        state.PromptDraft = "second draft";
+
+        await state.SelectSessionAsync(first.Id, CancellationToken.None);
+        Assert.Equal("first draft", state.PromptDraft);
+
+        await state.SelectSessionAsync(second.Id, CancellationToken.None);
+        Assert.Equal("second draft", state.PromptDraft);
+    }
+
+    [Fact]
+    public async Task FailedSendKeepsDraftAndLeavesNoOptimisticMessage()
+    {
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([FakeChatApi.CreateSummary("send-session", 42)])),
+            PromptHandler = (_, _) => Task.FromResult(Result.Fail(KitchenErrorCode.AgentStartupFailed, "Send failed."))
+        };
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        await state.SelectSessionAsync("send-session", CancellationToken.None);
+        state.PromptDraft = "keep this draft";
+
+        Assert.False(await state.SendPromptAsync(CancellationToken.None));
+
+        Assert.Equal("keep this draft", state.PromptDraft);
+        Assert.NotNull(state.ComposerError);
+        Assert.DoesNotContain(state.SelectedTranscript!.Items.OfType<ChatTextItem>(), item => item.Text == "keep this draft");
+    }
+
+    [Fact]
+    public async Task IncompleteQuestionSubmissionIsRefusedWithoutApiCall()
+    {
+        var capabilities = new ChatCapabilities(
+            true, true, true, true, false, false, true, true, false, false, false, false);
+        var api = new FakeChatApi
+        {
+            CreatedSession = FakeChatApi.CreateSummary("validation-session", 42, capabilities: capabilities)
+        };
+        api.ListHandler = (_, _) => Task.FromResult(
+            Result<IReadOnlyList<ChatSessionSummary>>.Ok(
+                api.CreatedSession is { } created ? [created] : []));
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        Assert.True((await state.PrepareNewSessionAsync(CancellationToken.None)).IsSuccess);
+        Assert.True(await state.CreatePreparedSessionAsync(false, CancellationToken.None));
+
+        var request = new ChatQuestionRequest(
+            "validation-session",
+            DateTimeOffset.UtcNow,
+            "question-validation",
+            "Choose options",
+            [
+                new ChatQuestionField("features", "Features", ["A", "B"], true),
+                new ChatQuestionField("base", "Base", ["main"], false)
+            ]);
+        api.PublishSessionEvent("validation-session", request);
+        await WaitUntilAsync(() => state.SelectedTranscript?.Items.OfType<ChatQuestionItem>().Count() == 1);
+        state.ToggleQuestionOption(request, "features", "A");
+
+        await state.RespondToQuestionAsync(request, CancellationToken.None);
+
+        Assert.Empty(api.QuestionResponses);
+        var item = Assert.Single(state.SelectedTranscript!.Items.OfType<ChatQuestionItem>());
+        Assert.Equal(ChatRequestState.Pending, item.State);
+        Assert.Equal("Answer every question to continue.", item.ErrorText);
+    }
+
+    [Fact]
+    public void ComposerReasonDerivationCoversEveryStatus()
+    {
+        Assert.Equal(ChatComposerDisabledReason.Enabled,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Idle, true, false));
+        Assert.Equal(ChatComposerDisabledReason.FailedRetry,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Failed, true, false));
+        Assert.True(ChatComposerPresentation.IsComposerEnabled(ChatComposerDisabledReason.FailedRetry));
+        Assert.Equal(ChatComposerDisabledReason.Starting,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Creating, true, false));
+        Assert.Equal(ChatComposerDisabledReason.Working,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Working, true, false));
+        Assert.Equal(ChatComposerDisabledReason.PermissionNeeded,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.NeedsPermission, true, false));
+        Assert.Equal(ChatComposerDisabledReason.QuestionNeeded,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.NeedsQuestion, true, false));
+        Assert.Equal(ChatComposerDisabledReason.Interrupted,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Interrupted, true, false));
+        Assert.Equal(ChatComposerDisabledReason.Unavailable,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Unavailable, true, false));
+        Assert.Equal(ChatComposerDisabledReason.Closed,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Closed, true, false));
+        Assert.Equal(ChatComposerDisabledReason.ReadOnlyFinished,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Idle, false, false));
+        Assert.Equal(ChatComposerDisabledReason.Sending,
+            ChatComposerPresentation.ComposerReason(ChatSessionStatus.Idle, true, isSending: true));
+        Assert.Equal(ChatComposerDisabledReason.NoSession,
+            ChatComposerPresentation.ComposerReason(null, true, false));
+
+        var capable = FakeChatApi.CreateSummary("capable", 42).Capabilities;
+        Assert.Equal(ChatStopPresentation.Available,
+            ChatComposerPresentation.StopPresentation(capable, ChatSessionStatus.Working));
+        Assert.Equal(ChatStopPresentation.Available,
+            ChatComposerPresentation.StopPresentation(capable, ChatSessionStatus.NeedsPermission));
+        Assert.Equal(ChatStopPresentation.UnavailableDuringQuestion,
+            ChatComposerPresentation.StopPresentation(capable, ChatSessionStatus.NeedsQuestion));
+        Assert.Equal(ChatStopPresentation.Hidden,
+            ChatComposerPresentation.StopPresentation(capable, ChatSessionStatus.Idle));
+    }
+
+    [Fact]
+    public async Task ReopenFailureKeepsLastTranscriptAndRetryReopens()
+    {
+        var session = FakeChatApi.CreateSummary("retry-session", 42);
+        var api = new FakeChatApi
+        {
+            ListHandler = (_, _) => Task.FromResult(
+                Result<IReadOnlyList<ChatSessionSummary>>.Ok([session]))
+        };
+        api.GetSessionHandler = (_, _) => Task.FromResult(Result<ChatSessionSummary>.Ok(session));
+        var profiles = new FakeAgentProfilesApi
+        {
+            Profiles = [new AgentProfile("profile-1", "Test agent", "/agent", [])]
+        };
+        await using var state = new OrderChatState(api, profiles);
+        await state.LoadOrderAsync(42, true, CancellationToken.None);
+        await state.SelectSessionAsync(session.Id, CancellationToken.None);
+        api.PublishSessionEvent(session.Id, new ChatMessageChunk(
+            session.Id, DateTimeOffset.UtcNow, "kept-1", ChatMessageRole.Agent, "Kept.", true));
+        await WaitUntilAsync(() => state.SelectedTranscript?.Items.Count == 1);
+
+        api.OpenHandler = (_, _) => Task.FromResult(
+            Result<IReadOnlyList<ChatConfigurationOption>>.Fail(KitchenErrorCode.AgentStartupFailed, "Open failed."));
+        api.PublishSessionEvent(session.Id, new ChatSessionChanged(
+            session.Id, DateTimeOffset.UtcNow, null, null, ChatSessionStatus.Interrupted, null));
+        await WaitUntilAsync(() => state.SelectedSession?.Status == ChatSessionStatus.Interrupted);
+        await state.SelectSessionAsync(session.Id, CancellationToken.None);
+
+        Assert.NotNull(state.ErrorMessage);
+        Assert.Contains(state.SelectedTranscript!.Items.OfType<ChatTextItem>(), item => item.Text == "Kept.");
+
+        api.OpenHandler = null;
+        await state.SelectSessionAsync(session.Id, CancellationToken.None);
+        Assert.Null(state.ErrorMessage);
+        Assert.Contains(state.SelectedTranscript!.Items.OfType<ChatTextItem>(), item => item.Text == "Kept.");
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

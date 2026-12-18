@@ -66,6 +66,7 @@ public sealed partial class FoundationsSection : IQuickMarkupComponent<UIElement
         ("PageTitleSize", KitchenMetrics.PageTitleSize.ToString()),
         ("SectionTitleSize", KitchenMetrics.SectionTitleSize.ToString()),
         ("ContentMaxWidth", KitchenMetrics.ContentMaxWidth.ToString()),
+        ("ChatContentMaxWidth", KitchenMetrics.ChatContentMaxWidth.ToString()),
         ("FormFieldWidth", KitchenMetrics.FormFieldWidth.ToString()),
         ("OrderCardMinWidth", KitchenMetrics.OrderCardMinWidth.ToString()),
         ("OrderCardMaxWidth", KitchenMetrics.OrderCardMaxWidth.ToString()),

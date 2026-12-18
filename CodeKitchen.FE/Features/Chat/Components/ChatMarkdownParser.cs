@@ -11,6 +11,8 @@ public enum ChatMarkdownBlockKind
     Quote,
     UnorderedListItem,
     OrderedListItem,
+    TaskListItem,
+    Table,
     Divider
 }
 
@@ -19,8 +21,14 @@ public enum ChatMarkdownRunStyle
     Plain,
     Strong,
     Emphasis,
+    StrongEmphasis,
     Code,
-    Link
+    StrongCode,
+    Link,
+    Strikethrough,
+    StrongStrikethrough,
+    EmphasisStrikethrough,
+    StrongEmphasisStrikethrough
 }
 
 public sealed record ChatMarkdownRun(string Text, ChatMarkdownRunStyle Style, string? LinkTarget = null);
@@ -31,7 +39,10 @@ public sealed record ChatMarkdownBlock(
     int Level,
     int Number = 0,
     string? CodeText = null,
-    string? CodeLanguage = null);
+    string? CodeLanguage = null,
+    bool IsChecked = false,
+    IReadOnlyList<IReadOnlyList<ChatMarkdownRun>>? TableHeader = null,
+    IReadOnlyList<IReadOnlyList<IReadOnlyList<ChatMarkdownRun>>>? TableRows = null);
 
 public static class ChatMarkdownParser
 {
@@ -39,6 +50,7 @@ public static class ChatMarkdownParser
     [
         ("**", ChatMarkdownRunStyle.Strong),
         ("__", ChatMarkdownRunStyle.Strong),
+        ("~~", ChatMarkdownRunStyle.Strikethrough),
         ("`", ChatMarkdownRunStyle.Code),
         ("*", ChatMarkdownRunStyle.Emphasis),
         ("_", ChatMarkdownRunStyle.Emphasis)
@@ -123,6 +135,13 @@ public static class ChatMarkdownParser
                 continue;
             }
 
+            if (TryReadTable(lines, index, out var tableBlock, out var tableEnd))
+            {
+                blocks.Add(tableBlock);
+                index = tableEnd;
+                continue;
+            }
+
             if (TryReadListItem(line.TrimEnd(), out var listKind, out var listLevel, out var listNumber, out var itemText))
             {
                 var kind = listKind;
@@ -130,7 +149,8 @@ public static class ChatMarkdownParser
                 var currentNumber = listNumber;
                 while (true)
                 {
-                    blocks.Add(new ChatMarkdownBlock(kind, ParseInline(itemText), currentLevel, currentNumber));
+                    var (blockKind, checkedState, contentText) = TaskItem(kind, currentLevel, itemText);
+                    blocks.Add(new ChatMarkdownBlock(blockKind, ParseInline(contentText), currentLevel, currentNumber, IsChecked: checkedState));
                     index++;
                     if (index >= lines.Length
                         || !TryReadListItem(
@@ -182,6 +202,17 @@ public static class ChatMarkdownParser
                 continue;
             }
 
+            if (text[index] == '!'
+                && index + 1 < text.Length
+                && text[index + 1] == '['
+                && TryReadLink(text, index + 1, out var alt, out _, out var imageEnd))
+            {
+                FlushPlain(runs, plain);
+                runs.Add(new ChatMarkdownRun(alt, ChatMarkdownRunStyle.Emphasis));
+                index = imageEnd;
+                continue;
+            }
+
             if (text[index] == '['
                 && TryReadLink(text, index, out var label, out var target, out var linkEnd))
             {
@@ -194,9 +225,38 @@ public static class ChatMarkdownParser
             if (TryReadDelimited(text, index, out var style, out var content, out var end))
             {
                 FlushPlain(runs, plain);
-                runs.Add(new ChatMarkdownRun(content, style));
+                if (style == ChatMarkdownRunStyle.Code)
+                {
+                    runs.Add(new ChatMarkdownRun(content, style));
+                }
+                else
+                {
+                    foreach (var nested in ParseInline(content))
+                    {
+                        runs.Add(nested with { Style = CombineStyle(style, nested.Style) });
+                    }
+                }
+
                 index = end;
                 continue;
+            }
+
+            if (TryReadUnclosedDelimiter(text, index, out var unclosedStyle, out var unclosedContent))
+            {
+                FlushPlain(runs, plain);
+                if (unclosedStyle == ChatMarkdownRunStyle.Code)
+                {
+                    runs.Add(new ChatMarkdownRun(unclosedContent, unclosedStyle));
+                }
+                else
+                {
+                    foreach (var nested in ParseInline(unclosedContent))
+                    {
+                        runs.Add(nested with { Style = CombineStyle(unclosedStyle, nested.Style) });
+                    }
+                }
+
+                break;
             }
 
             plain.Append(text[index++]);
@@ -206,12 +266,195 @@ public static class ChatMarkdownParser
         return runs;
     }
 
+    private static ChatMarkdownRunStyle CombineStyle(ChatMarkdownRunStyle outer, ChatMarkdownRunStyle inner)
+    {
+        if (inner == ChatMarkdownRunStyle.Code)
+        {
+            return outer == ChatMarkdownRunStyle.Plain ? inner : ChatMarkdownRunStyle.StrongCode;
+        }
+
+        if (inner == ChatMarkdownRunStyle.Link)
+        {
+            return inner;
+        }
+
+        var strong = outer is ChatMarkdownRunStyle.Strong or ChatMarkdownRunStyle.StrongEmphasis
+            or ChatMarkdownRunStyle.StrongCode or ChatMarkdownRunStyle.StrongStrikethrough
+            or ChatMarkdownRunStyle.StrongEmphasisStrikethrough
+            || inner is ChatMarkdownRunStyle.Strong or ChatMarkdownRunStyle.StrongEmphasis
+            or ChatMarkdownRunStyle.StrongCode or ChatMarkdownRunStyle.StrongStrikethrough
+            or ChatMarkdownRunStyle.StrongEmphasisStrikethrough;
+        var emphasis = outer is ChatMarkdownRunStyle.Emphasis or ChatMarkdownRunStyle.StrongEmphasis
+            or ChatMarkdownRunStyle.EmphasisStrikethrough
+            or ChatMarkdownRunStyle.StrongEmphasisStrikethrough
+            || inner is ChatMarkdownRunStyle.Emphasis or ChatMarkdownRunStyle.StrongEmphasis
+            or ChatMarkdownRunStyle.EmphasisStrikethrough
+            or ChatMarkdownRunStyle.StrongEmphasisStrikethrough;
+        var strikethrough = outer is ChatMarkdownRunStyle.Strikethrough
+            or ChatMarkdownRunStyle.StrongStrikethrough or ChatMarkdownRunStyle.EmphasisStrikethrough
+            or ChatMarkdownRunStyle.StrongEmphasisStrikethrough
+            || inner is ChatMarkdownRunStyle.Strikethrough
+            or ChatMarkdownRunStyle.StrongStrikethrough or ChatMarkdownRunStyle.EmphasisStrikethrough
+            or ChatMarkdownRunStyle.StrongEmphasisStrikethrough;
+        return (strong, emphasis, strikethrough) switch
+        {
+            (true, true, true) => ChatMarkdownRunStyle.StrongEmphasisStrikethrough,
+            (true, true, false) => ChatMarkdownRunStyle.StrongEmphasis,
+            (true, false, true) => ChatMarkdownRunStyle.StrongStrikethrough,
+            (true, false, false) => ChatMarkdownRunStyle.Strong,
+            (false, true, true) => ChatMarkdownRunStyle.EmphasisStrikethrough,
+            (false, true, false) => ChatMarkdownRunStyle.Emphasis,
+            (false, false, true) => ChatMarkdownRunStyle.Strikethrough,
+            _ => ChatMarkdownRunStyle.Plain
+        };
+    }
+
+    private static bool TryReadUnclosedDelimiter(
+        string text,
+        int start,
+        out ChatMarkdownRunStyle style,
+        out string content)
+    {
+        style = default;
+        content = "";
+        foreach (var (delimiter, candidateStyle) in Delimiters)
+        {
+            if (!text.AsSpan(start).StartsWith(delimiter, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (delimiter[0] == '_'
+                && start > 0
+                && char.IsLetterOrDigit(text[start - 1]))
+            {
+                continue;
+            }
+
+            var contentStart = start + delimiter.Length;
+            if (contentStart >= text.Length)
+            {
+                continue;
+            }
+
+            if (text.IndexOf(delimiter, contentStart, StringComparison.Ordinal) >= 0)
+            {
+                continue;
+            }
+
+            style = candidateStyle;
+            content = text[contentStart..];
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTableRow(string line) => line.Contains('|');
+
+    private static bool TryReadTable(
+        string[] lines,
+        int index,
+        out ChatMarkdownBlock block,
+        out int endIndex)
+    {
+        block = null!;
+        endIndex = index;
+        if (index + 1 >= lines.Length || !IsTableRow(lines[index]) || !IsTableSeparator(lines[index + 1]))
+        {
+            return false;
+        }
+
+        var header = SplitTableRow(lines[index]);
+        if (header.Count == 0)
+        {
+            return false;
+        }
+
+        var rows = new List<IReadOnlyList<IReadOnlyList<ChatMarkdownRun>>>();
+        var cursor = index + 2;
+        while (cursor < lines.Length && lines[cursor].Trim().Length > 0 && IsTableRow(lines[cursor]))
+        {
+            var cells = SplitTableRow(lines[cursor]);
+            while (cells.Count < header.Count)
+            {
+                cells.Add("");
+            }
+
+            if (cells.Count > header.Count)
+            {
+                cells = cells.Take(header.Count).ToList();
+            }
+
+            rows.Add(cells.Select(cell => (IReadOnlyList<ChatMarkdownRun>)ParseInline(cell)).ToList());
+            cursor++;
+        }
+
+        block = new ChatMarkdownBlock(
+            ChatMarkdownBlockKind.Table,
+            [],
+            0,
+            TableHeader: header.Select(cell => (IReadOnlyList<ChatMarkdownRun>)ParseInline(cell)).ToList(),
+            TableRows: rows);
+        endIndex = cursor;
+        return true;
+    }
+
+    private static bool IsTableSeparator(string line)
+    {
+        if (!IsTableRow(line))
+        {
+            return false;
+        }
+
+        var cells = SplitTableRow(line);
+        return cells.Count > 0 && cells.All(cell =>
+        {
+            var trimmed = cell.Trim().Trim(':');
+            return trimmed.Length >= 3 && trimmed.All(character => character == '-');
+        });
+    }
+
+    private static List<string> SplitTableRow(string line)
+    {
+        var trimmed = line.Trim();
+        if (trimmed.StartsWith('|'))
+        {
+            trimmed = trimmed[1..];
+        }
+
+        if (trimmed.EndsWith('|'))
+        {
+            trimmed = trimmed[..^1];
+        }
+
+        return trimmed.Split('|').Select(cell => cell.Trim()).ToList();
+    }
+
+    private static (ChatMarkdownBlockKind Kind, bool IsChecked, string Content) TaskItem(
+        ChatMarkdownBlockKind kind,
+        int level,
+        string itemText)
+    {
+        if (kind == ChatMarkdownBlockKind.UnorderedListItem && itemText.Length >= 3
+            && itemText[0] == '[' && itemText[2] == ']'
+            && (itemText[1] is ' ' or 'x' or 'X')
+            && (itemText.Length == 3 || itemText[3] == ' '))
+        {
+            var content = itemText.Length > 3 ? itemText[4..] : "";
+            return (ChatMarkdownBlockKind.TaskListItem, itemText[1] is 'x' or 'X', content);
+        }
+
+        return (kind, false, itemText);
+    }
+
     private static bool StartsBlock(string line) =>
         TryReadFence(line, out _, out _)
         || TryReadHeading(line, out _, out _)
         || IsDivider(line)
         || TryReadQuote(line, out _)
-        || TryReadListItem(line, out _, out _, out _, out _);
+        || TryReadListItem(line, out _, out _, out _, out _)
+        || IsTableRow(line);
 
     private static bool TryReadFence(string line, out int fenceLength, out string? language)
     {

@@ -15,6 +15,7 @@ public static class KitchenMetrics
     public const double PageTitleSize = 28;
     public const double SectionTitleSize = 18;
     public const double ContentMaxWidth = 720;
+    public const double ChatContentMaxWidth = 720;
     public const double FormFieldWidth = 220;
     public const double OrderCardMinWidth = 280;
     public const double OrderCardMaxWidth = 440;

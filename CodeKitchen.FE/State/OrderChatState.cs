@@ -3,16 +3,53 @@ using System.Collections.Concurrent;
 
 namespace CodeKitchen.FE.State;
 
-public sealed record ChatTimelineItem(
-    string Id,
-    string Speaker,
-    string Text,
-    ChatToolActivity? Tool,
-    bool IsPending);
+public abstract record ChatTimelineItem(string Id, DateTimeOffset At);
 
-public sealed record ChatQuestionView(
-    ChatQuestionRequest Request,
-    IReadOnlyDictionary<string, IReadOnlyList<string>> Answers);
+public sealed record ChatTextItem(
+    string Id,
+    DateTimeOffset At,
+    ChatMessageRole Role,
+    string SpeakerName,
+    string Text,
+    bool IsPending,
+    bool IsComplete) : ChatTimelineItem(Id, At);
+
+public sealed record ChatToolItem(string Id, DateTimeOffset At, ChatToolActivity Activity)
+    : ChatTimelineItem(Id, At);
+
+public sealed record ChatTurnItem(
+    string Id,
+    DateTimeOffset At,
+    ChatTurnStatus Status,
+    string? Message) : ChatTimelineItem(Id, At);
+
+public enum ChatRequestState
+{
+    Pending,
+    Submitting,
+    Resolved,
+    CapabilityOff
+}
+
+public sealed record ChatPermissionItem(
+    string Id,
+    DateTimeOffset At,
+    string Title,
+    string? Description,
+    IReadOnlyList<ChatPermissionOption> Options,
+    ChatRequestState State,
+    string? ResolvedOptionLabel,
+    string? ErrorText) : ChatTimelineItem(Id, At);
+
+public sealed record ChatQuestionItem(
+    string Id,
+    DateTimeOffset At,
+    string Title,
+    IReadOnlyList<ChatQuestionField> Fields,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Selections,
+    ChatRequestState State,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ResolvedAnswers,
+    string? ErrorText) : ChatTimelineItem(Id, At);
 
 [QuickRefs("""
     long? OrderNumber;
@@ -21,10 +58,12 @@ public sealed record ChatQuestionView(
     bool IsOpeningSession;
     bool IsPreparingSession;
     bool IsSending;
-    bool IsUpdatingConfiguration;
+    string? ApplyingConfigurationId;
     string PromptDraft = "";
     string? ErrorMessage;
     string? ActionError;
+    string? ComposerError;
+    string? ConfigurationError;
     AgentProfile? SelectedProfile;
     ChatSessionSummary? SelectedSession;
     ChatTranscript? SelectedTranscript;
@@ -35,6 +74,7 @@ public partial class OrderChatState : IAsyncDisposable
     private readonly IAgentProfilesApi _profilesApi;
     private readonly ConcurrentDictionary<string, ChatTranscript> _transcripts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SessionSubscription> _subscriptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _draftsBySession = new(StringComparer.Ordinal);
     private long _loadGeneration;
     private bool _disposed;
 
@@ -52,11 +92,21 @@ public partial class OrderChatState : IAsyncDisposable
 
     public ChatSessionPreparation? Preparation { get; private set; }
 
-    public bool CanSendPrompt => CanCreateSessions
-        && SelectedSession is { Status: ChatSessionStatus.Idle or ChatSessionStatus.Failed };
+    public bool IsUpdatingConfiguration => ApplyingConfigurationId is not null;
+
+    public ChatComposerDisabledReason ComposerDisabledReason => ChatComposerPresentation.ComposerReason(
+        SelectedSession?.Status,
+        CanCreateSessions,
+        IsSending);
+
+    public bool CanSendPrompt => ChatComposerPresentation.IsComposerEnabled(ComposerDisabledReason);
 
     public bool CanCancelTurn => SelectedSession is
         { Capabilities.TurnCancellation: true, Status: ChatSessionStatus.Working or ChatSessionStatus.NeedsPermission };
+
+    public ChatStopPresentation StopPresentation => ChatComposerPresentation.StopPresentation(
+        SelectedSession?.Capabilities,
+        SelectedSession?.Status);
 
     public async Task LoadOrderAsync(long orderNumber, bool canCreateSessions, CancellationToken ct)
     {
@@ -70,6 +120,7 @@ public partial class OrderChatState : IAsyncDisposable
         if (orderChanged)
         {
             _transcripts.Clear();
+            _draftsBySession.Clear();
             Sessions.Clear();
             Profiles.Clear();
             SelectedSession = null;
@@ -84,6 +135,8 @@ public partial class OrderChatState : IAsyncDisposable
         IsLoading = true;
         ErrorMessage = null;
         ActionError = null;
+        ComposerError = null;
+        ConfigurationError = null;
         try
         {
             var sessionsTask = _chat.ListSessionsAsync(orderNumber, ct);
@@ -290,29 +343,40 @@ public partial class OrderChatState : IAsyncDisposable
         var session = Sessions.FirstOrDefault(item => item.Id == sessionId);
         if (session is null)
         {
+            SaveDraftForSelected();
             SelectedSession = null;
             SelectedTranscript = null;
+            PromptDraft = "";
             ConfigurationOptions.Clear();
             ErrorMessage = null;
             ActionError = null;
+            ComposerError = null;
+            ConfigurationError = null;
+            ApplyingConfigurationId = null;
             return;
         }
 
         if (SelectedSession is { } previous && previous.Id != sessionId)
         {
+            SaveDraftForSelected();
+            PromptDraft = _draftsBySession.GetValueOrDefault(sessionId, "");
             await StopSubscriptionAsync(previous.Id);
             ConfigurationOptions.Clear();
+            ApplyingConfigurationId = null;
         }
         else if (session.Status is ChatSessionStatus.Unavailable or ChatSessionStatus.Interrupted)
         {
             await StopSubscriptionAsync(sessionId);
             ConfigurationOptions.Clear();
+            ApplyingConfigurationId = null;
         }
 
         SelectedSession = session;
         SelectedTranscript = GetTranscript(session.Id);
         ErrorMessage = null;
         ActionError = null;
+        ComposerError = null;
+        ConfigurationError = null;
         if (!CanCreateSessions || _subscriptions.ContainsKey(sessionId))
         {
             return;
@@ -337,8 +401,10 @@ public partial class OrderChatState : IAsyncDisposable
             var refreshed = await _chat.GetSessionAsync(sessionId, ct);
             if (refreshed.IsSuccess)
             {
-                AddOrReplaceSession(refreshed.Value!);
-                SelectedSession = refreshed.Value;
+                var refreshedSession = refreshed.Value!;
+                AddOrReplaceSession(refreshedSession);
+                SelectedSession = refreshedSession;
+                SelectedTranscript = GetTranscript(refreshedSession.Id);
             }
 
             var subscription = new SessionSubscription(sessionId);
@@ -359,6 +425,14 @@ public partial class OrderChatState : IAsyncDisposable
         }
     }
 
+    private void SaveDraftForSelected()
+    {
+        if (SelectedSession is { } current)
+        {
+            _draftsBySession[current.Id] = PromptDraft;
+        }
+    }
+
     public async Task<bool> SendPromptAsync(CancellationToken ct)
     {
         if (SelectedSession is not { } session || !CanSendPrompt)
@@ -369,12 +443,12 @@ public partial class OrderChatState : IAsyncDisposable
         var text = PromptDraft.Trim();
         if (text.Length == 0)
         {
-            ActionError = "Enter a message before sending.";
+            ComposerError = "Enter a message before sending.";
             return false;
         }
 
         IsSending = true;
-        ActionError = null;
+        ComposerError = null;
         var transcript = SelectedTranscript;
         var optimisticMessageId = transcript?.AddUserMessage(text);
         try
@@ -383,10 +457,11 @@ public partial class OrderChatState : IAsyncDisposable
             if (!result.IsSuccess)
             {
                 RemoveOptimisticMessage(transcript, optimisticMessageId);
-                ActionError = KitchenErrorFormatter.Format(result.Error!);
+                ComposerError = KitchenErrorFormatter.Format(result.Error!);
                 return false;
             }
 
+            _draftsBySession.Remove(session.Id);
             if (SelectedSession?.Id == session.Id)
             {
                 PromptDraft = "";
@@ -402,7 +477,7 @@ public partial class OrderChatState : IAsyncDisposable
         catch (Exception ex)
         {
             RemoveOptimisticMessage(transcript, optimisticMessageId);
-            ActionError = ex.Message;
+            ComposerError = ex.Message;
             return false;
         }
         finally
@@ -418,11 +493,11 @@ public partial class OrderChatState : IAsyncDisposable
             return;
         }
 
-        ActionError = null;
+        ComposerError = null;
         var result = await _chat.CancelTurnAsync(session.Id, ct);
         if (!result.IsSuccess)
         {
-            ActionError = KitchenErrorFormatter.Format(result.Error!);
+            ComposerError = KitchenErrorFormatter.Format(result.Error!);
         }
     }
 
@@ -433,13 +508,13 @@ public partial class OrderChatState : IAsyncDisposable
     {
         if (SelectedSession is not { } session
             || !session.Capabilities.AgentConfigurationOptions
-            || IsUpdatingConfiguration)
+            || ApplyingConfigurationId is not null)
         {
             return;
         }
 
-        IsUpdatingConfiguration = true;
-        ActionError = null;
+        ApplyingConfigurationId = optionId;
+        ConfigurationError = null;
         try
         {
             var result = await _chat.SetConfigurationOptionAsync(
@@ -452,7 +527,7 @@ public partial class OrderChatState : IAsyncDisposable
             }
             else if (!result.IsSuccess)
             {
-                ActionError = KitchenErrorFormatter.Format(result.Error!);
+                ConfigurationError = KitchenErrorFormatter.Format(result.Error!);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -461,70 +536,104 @@ public partial class OrderChatState : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            ActionError = ex.Message;
+            ConfigurationError = ex.Message;
         }
         finally
         {
-            IsUpdatingConfiguration = false;
+            ApplyingConfigurationId = null;
         }
     }
 
-    public async Task RespondToPermissionAsync(
-        ChatPermissionRequest request,
-        string optionId,
-        CancellationToken ct)
-    {
-        if (SelectedSession is not { } session)
-        {
-            return;
-        }
+    public Task RespondToPermissionAsync(ChatPermissionRequest request, string optionId, CancellationToken ct) =>
+        RespondToPermissionAsync(request.RequestId, optionId, ct);
 
-        ActionError = null;
-        var result = await _chat.RespondToPermissionAsync(
-            session.Id,
-            new ChatPermissionResponse(request.RequestId, optionId),
-            ct);
-        if (!result.IsSuccess)
-        {
-            ActionError = KitchenErrorFormatter.Format(result.Error!);
-            return;
-        }
-
-        SelectedTranscript?.RemovePermission(request.RequestId);
-        await RefreshSessionsAsync(session.OrderNumber, ct);
-    }
-
-    public void ToggleQuestionOption(ChatQuestionRequest request, string fieldId, string option)
-    {
-        var transcript = SelectedTranscript;
-        if (transcript is null)
-        {
-            return;
-        }
-
-        transcript.ToggleQuestionOption(request, fieldId, option);
-    }
-
-    public async Task RespondToQuestionAsync(ChatQuestionRequest request, CancellationToken ct)
+    public async Task RespondToPermissionAsync(string requestId, string optionId, CancellationToken ct)
     {
         if (SelectedSession is not { } session || SelectedTranscript is not { } transcript)
         {
             return;
         }
 
-        var answers = transcript.GetAnswers(request.RequestId);
-        ActionError = null;
-        var result = await _chat.RespondToQuestionAsync(
-            session.Id,
-            new ChatQuestionResponse(request.RequestId, answers),
-            ct);
-        if (!result.IsSuccess)
+        var item = transcript.FindPermission(requestId);
+        var label = item?.Options.FirstOrDefault(option => option.Id == optionId)?.Label ?? optionId;
+        transcript.BeginResolvePermission(requestId);
+        try
         {
-            ActionError = KitchenErrorFormatter.Format(result.Error!);
+            var result = await _chat.RespondToPermissionAsync(
+                session.Id,
+                new ChatPermissionResponse(requestId, optionId),
+                ct);
+            if (!result.IsSuccess)
+            {
+                transcript.FailPermission(requestId, KitchenErrorFormatter.Format(result.Error!));
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            transcript.FailPermission(requestId, "The permission answer was cancelled.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            transcript.FailPermission(requestId, ex.Message);
             return;
         }
 
-        transcript.RemoveQuestion(request.RequestId);
+        transcript.ResolvePermission(requestId, label);
+        await RefreshSessionsAsync(session.OrderNumber, ct);
+    }
+
+    public void ToggleQuestionOption(ChatQuestionRequest request, string fieldId, string option) =>
+        ToggleQuestionOption(request.RequestId, fieldId, option);
+
+    public void ToggleQuestionOption(string requestId, string fieldId, string option)
+    {
+        SelectedTranscript?.ToggleQuestionOption(requestId, fieldId, option);
+    }
+
+    public Task RespondToQuestionAsync(ChatQuestionRequest request, CancellationToken ct) =>
+        RespondToQuestionAsync(request.RequestId, ct);
+
+    public async Task RespondToQuestionAsync(string requestId, CancellationToken ct)
+    {
+        if (SelectedSession is not { } session || SelectedTranscript is not { } transcript)
+        {
+            return;
+        }
+
+        if (!transcript.HasCompleteAnswers(requestId))
+        {
+            transcript.FailQuestion(requestId, "Answer every question to continue.");
+            return;
+        }
+
+        var answers = transcript.GetAnswers(requestId);
+        transcript.BeginResolveQuestion(requestId);
+        try
+        {
+            var result = await _chat.RespondToQuestionAsync(
+                session.Id,
+                new ChatQuestionResponse(requestId, answers),
+                ct);
+            if (!result.IsSuccess)
+            {
+                transcript.FailQuestion(requestId, KitchenErrorFormatter.Format(result.Error!));
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            transcript.FailQuestion(requestId, "The answer was cancelled.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            transcript.FailQuestion(requestId, ex.Message);
+            return;
+        }
+
+        transcript.ResolveQuestion(requestId, answers);
         await RefreshSessionsAsync(session.OrderNumber, ct);
     }
 
@@ -546,7 +655,7 @@ public partial class OrderChatState : IAsyncDisposable
         {
             if (!_disposed && SelectedSession?.Id == subscription.SessionId)
             {
-                ActionError = ex.Message;
+                ErrorMessage = ex.Message;
             }
         }
     }
@@ -617,6 +726,7 @@ public partial class OrderChatState : IAsyncDisposable
         if (SelectedSession?.Id == changed.SessionId)
         {
             SelectedSession = updated;
+            GetTranscript(updated.Id).AgentName = updated.AgentProfileName;
         }
     }
 
@@ -636,6 +746,10 @@ public partial class OrderChatState : IAsyncDisposable
         {
             SelectedTranscript = null;
         }
+        else
+        {
+            GetTranscript(SelectedSession.Id).AgentName = SelectedSession.AgentProfileName;
+        }
     }
 
     private void AddOrReplaceSession(ChatSessionSummary session)
@@ -654,6 +768,8 @@ public partial class OrderChatState : IAsyncDisposable
         {
             SelectedSession = session;
         }
+
+        GetTranscript(session.Id).AgentName = session.AgentProfileName;
     }
 
     private void ReplaceConfigurationOptions(IReadOnlyList<ChatConfigurationOption> options)
@@ -680,7 +796,14 @@ public partial class OrderChatState : IAsyncDisposable
 
     private ChatTranscript GetTranscript(string sessionId)
     {
-        return _transcripts.GetOrAdd(sessionId, static _ => new ChatTranscript());
+        var transcript = _transcripts.GetOrAdd(sessionId, static _ => new ChatTranscript());
+        var session = Sessions.FirstOrDefault(item => item.Id == sessionId);
+        if (session is not null)
+        {
+            transcript.AgentName = session.AgentProfileName;
+        }
+
+        return transcript;
     }
 
     private static void RemoveOptimisticMessage(ChatTranscript? transcript, string? messageId)
@@ -751,17 +874,17 @@ public partial class OrderChatState : IAsyncDisposable
 
 public sealed class ChatTranscript
 {
-    private const int MaxMessageCount = 256;
+    private const int MaxItemCount = 256;
     private const int MaxMessageLength = 32 * 1024;
     private const int MaxRetainedEvents = 512;
     private readonly Queue<ChatEvent> _eventOrder = new();
     private readonly HashSet<ChatEvent> _seenEvents = [];
 
-    public ObservableCollection<ChatTimelineItem> Messages { get; } = [];
+    public ObservableCollection<ChatTimelineItem> Items { get; } = [];
 
-    public ObservableCollection<ChatPermissionRequest> Permissions { get; } = [];
+    public bool IsTruncated { get; private set; }
 
-    public ObservableCollection<ChatQuestionView> Questions { get; } = [];
+    public string AgentName { get; set; } = "Agent";
 
     public bool TryAcceptEvent(ChatEvent chatEvent)
     {
@@ -781,33 +904,36 @@ public sealed class ChatTranscript
 
     public void AppendMessage(ChatMessageChunk chunk)
     {
-        for (var index = 0; index < Messages.Count; index++)
+        for (var index = 0; index < Items.Count; index++)
         {
-            if (Messages[index].Id == chunk.MessageId)
+            if (Items[index] is ChatTextItem current && current.Id == chunk.MessageId)
             {
-                var current = Messages[index];
-                Messages[index] = current with
+                Items[index] = current with
                 {
+                    At = chunk.At,
                     Text = BoundText(current.Text + chunk.Text),
+                    IsComplete = chunk.IsComplete,
                     IsPending = chunk.Role == ChatMessageRole.User && !chunk.IsComplete
                 };
                 return;
             }
         }
 
-        if (chunk.Role == ChatMessageRole.User)
+        if (chunk.Role == ChatMessageRole.User && chunk.Text.Length > 0)
         {
-            for (var index = 0; index < Messages.Count; index++)
+            for (var index = 0; index < Items.Count; index++)
             {
-                var pending = Messages[index];
-                if (pending.IsPending
-                    && pending.Speaker == "You"
+                if (Items[index] is ChatTextItem pending
+                    && pending.IsPending
+                    && pending.Role == ChatMessageRole.User
                     && pending.Text.StartsWith(chunk.Text, StringComparison.Ordinal))
                 {
-                    Messages[index] = pending with
+                    Items[index] = pending with
                     {
                         Id = chunk.MessageId,
+                        At = chunk.At,
                         Text = BoundText(chunk.Text),
+                        IsComplete = chunk.IsComplete,
                         IsPending = !chunk.IsComplete
                     };
                     return;
@@ -815,44 +941,48 @@ public sealed class ChatTranscript
             }
         }
 
-        AddMessage(new ChatTimelineItem(
+        AddItem(new ChatTextItem(
             chunk.MessageId,
-            chunk.Role == ChatMessageRole.User ? "You" : "Agent",
+            chunk.At,
+            chunk.Role,
+            chunk.Role == ChatMessageRole.User ? "You" : AgentName,
             BoundText(chunk.Text),
-            null,
-            false));
+            false,
+            chunk.IsComplete));
     }
 
     public string AddUserMessage(string text)
     {
         var id = $"user-{Guid.NewGuid():N}";
-        AddMessage(new ChatTimelineItem(
+        AddItem(new ChatTextItem(
             id,
+            DateTimeOffset.UtcNow,
+            ChatMessageRole.User,
             "You",
             BoundText(text),
-            null,
-            true));
+            true,
+            false));
         return id;
     }
 
     public void RemoveMessage(string id)
     {
-        for (var index = Messages.Count - 1; index >= 0; index--)
+        for (var index = Items.Count - 1; index >= 0; index--)
         {
-            if (Messages[index].Id == id)
+            if (Items[index].Id == id)
             {
-                Messages.RemoveAt(index);
+                Items.RemoveAt(index);
             }
         }
     }
 
     public void MarkUserMessagesComplete()
     {
-        for (var index = 0; index < Messages.Count; index++)
+        for (var index = 0; index < Items.Count; index++)
         {
-            if (Messages[index].IsPending)
+            if (Items[index] is ChatTextItem current && current.IsPending)
             {
-                Messages[index] = Messages[index] with { IsPending = false };
+                Items[index] = current with { IsPending = false };
             }
         }
     }
@@ -860,7 +990,7 @@ public sealed class ChatTranscript
     public void UpsertTool(ChatToolActivity tool)
     {
         var id = $"tool-{tool.ToolCallId}";
-        var previous = Messages.FirstOrDefault(item => item.Id == id)?.Tool;
+        var previous = Items.OfType<ChatToolItem>().FirstOrDefault(item => item.Id == id)?.Activity;
         var boundedTool = tool with
         {
             Kind = tool.Kind ?? previous?.Kind,
@@ -869,82 +999,77 @@ public sealed class ChatTranscript
             Summary = BoundToolText(tool.Summary) ?? previous?.Summary,
             DisplayContent = BoundToolText(tool.DisplayContent) ?? previous?.DisplayContent
         };
-        var item = new ChatTimelineItem(
-            id,
-            "Tool",
-            string.Join(Environment.NewLine, new[] { boundedTool.Summary, boundedTool.DisplayContent }
-                .Where(text => !string.IsNullOrWhiteSpace(text))),
-            boundedTool,
-            false);
-        UpsertMessage(item);
+        UpsertItem(new ChatToolItem(id, tool.At, boundedTool));
     }
 
     public void UpsertPermission(ChatPermissionRequest request)
     {
-        for (var index = 0; index < Permissions.Count; index++)
-        {
-            if (Permissions[index].RequestId == request.RequestId)
-            {
-                Permissions[index] = request;
-                return;
-            }
-        }
-
-        Permissions.Add(request);
+        var existing = FindPermission(request.RequestId);
+        var item = new ChatPermissionItem(
+            request.RequestId,
+            request.At,
+            request.Title,
+            request.Description,
+            request.Options,
+            existing?.State == ChatRequestState.Resolved ? ChatRequestState.Resolved : ChatRequestState.Pending,
+            existing?.ResolvedOptionLabel,
+            existing?.ErrorText);
+        UpsertItem(item);
     }
 
-    public void RemovePermission(string requestId)
-    {
-        for (var index = Permissions.Count - 1; index >= 0; index--)
+    public ChatPermissionItem? FindPermission(string requestId) =>
+        Items.OfType<ChatPermissionItem>().FirstOrDefault(item => item.Id == requestId);
+
+    public void BeginResolvePermission(string requestId) =>
+        ReplacePermission(requestId, item => item with { State = ChatRequestState.Submitting, ErrorText = null });
+
+    public void FailPermission(string requestId, string? errorText) =>
+        ReplacePermission(requestId, item => item with { State = ChatRequestState.Pending, ErrorText = errorText });
+
+    public void ResolvePermission(string requestId, string? resolvedOptionLabel) =>
+        ReplacePermission(requestId, item => item with
         {
-            if (Permissions[index].RequestId == requestId)
-            {
-                Permissions.RemoveAt(index);
-            }
-        }
-    }
+            State = ChatRequestState.Resolved,
+            ResolvedOptionLabel = resolvedOptionLabel,
+            ErrorText = null
+        });
 
     public void UpsertQuestion(ChatQuestionRequest request)
     {
-        for (var index = 0; index < Questions.Count; index++)
-        {
-            if (Questions[index].Request.RequestId == request.RequestId)
-            {
-                Questions[index] = Questions[index] with { Request = request };
-                return;
-            }
-        }
-
-        Questions.Add(new ChatQuestionView(
-            request,
-            ImmutableDictionary<string, IReadOnlyList<string>>.Empty));
+        var existing = FindQuestion(request.RequestId);
+        var item = new ChatQuestionItem(
+            request.RequestId,
+            request.At,
+            request.Title,
+            request.Fields,
+            existing?.Selections ?? new Dictionary<string, IReadOnlyList<string>>(),
+            existing is { State: ChatRequestState.Resolved } ? ChatRequestState.Resolved : ChatRequestState.Pending,
+            existing?.ResolvedAnswers,
+            existing?.ErrorText);
+        UpsertItem(item);
     }
 
-    public void ToggleQuestionOption(ChatQuestionRequest request, string fieldId, string option)
-    {
-        var index = -1;
-        for (var itemIndex = 0; itemIndex < Questions.Count; itemIndex++)
-        {
-            if (Questions[itemIndex].Request.RequestId == request.RequestId)
-            {
-                index = itemIndex;
-                break;
-            }
-        }
+    public ChatQuestionItem? FindQuestion(string requestId) =>
+        Items.OfType<ChatQuestionItem>().FirstOrDefault(item => item.Id == requestId);
 
-        if (index < 0)
+    public void ToggleQuestionOption(ChatQuestionRequest request, string fieldId, string option) =>
+        ToggleQuestionOption(request.RequestId, fieldId, option);
+
+    public void ToggleQuestionOption(string requestId, string fieldId, string option)
+    {
+        var index = IndexOf(requestId);
+        if (index < 0 || Items[index] is not ChatQuestionItem question)
         {
             return;
         }
 
-        var question = Questions[index];
-        var field = request.Fields.FirstOrDefault(item => item.Id == fieldId);
+        var field = question.Fields.FirstOrDefault(item => item.Id == fieldId);
         if (field is null)
         {
             return;
         }
 
-        var answers = question.Answers.ToDictionary(pair => pair.Key, pair => pair.Value);
+        var answers = question.Selections.ToDictionary(pair => pair.Key, pair => pair.Value);
         var selected = answers.TryGetValue(fieldId, out var current)
             ? current.ToList()
             : [];
@@ -966,62 +1091,96 @@ public sealed class ChatTranscript
             answers[fieldId] = selected;
         }
 
-        Questions[index] = question with { Answers = answers };
+        Items[index] = question with { Selections = answers, ErrorText = null };
     }
 
     public IReadOnlyDictionary<string, IReadOnlyList<string>> GetAnswers(string requestId) =>
-        Questions.FirstOrDefault(question => question.Request.RequestId == requestId)?.Answers
-        ?? ImmutableDictionary<string, IReadOnlyList<string>>.Empty;
+        FindQuestion(requestId)?.Selections ?? new Dictionary<string, IReadOnlyList<string>>();
 
-    public void RemoveQuestion(string requestId)
+    public bool HasCompleteAnswers(string requestId)
     {
-        for (var index = Questions.Count - 1; index >= 0; index--)
-        {
-            if (Questions[index].Request.RequestId == requestId)
-            {
-                Questions.RemoveAt(index);
-            }
-        }
+        var question = FindQuestion(requestId);
+        return question is not null
+            && question.Fields.Count > 0
+            && question.Fields.All(field =>
+                question.Selections.TryGetValue(field.Id, out var selected) && selected.Count > 0);
     }
+
+    public void BeginResolveQuestion(string requestId) =>
+        ReplaceQuestion(requestId, item => item with { State = ChatRequestState.Submitting, ErrorText = null });
+
+    public void FailQuestion(string requestId, string? errorText) =>
+        ReplaceQuestion(requestId, item => item with { State = ChatRequestState.Pending, ErrorText = errorText });
+
+    public void ResolveQuestion(
+        string requestId,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> answers) =>
+        ReplaceQuestion(requestId, item => item with
+        {
+            State = ChatRequestState.Resolved,
+            ResolvedAnswers = answers.ToDictionary(pair => pair.Key, pair => pair.Value),
+            ErrorText = null
+        });
 
     public void AddTurn(ChatTurnChanged turn)
     {
-        var text = turn.Message ?? turn.Status switch
-        {
-            ChatTurnStatus.Started => "Turn started.",
-            ChatTurnStatus.Completed => "Turn completed.",
-            ChatTurnStatus.Cancelled => "Turn cancelled.",
-            ChatTurnStatus.Failed => "Turn failed.",
-            _ => "Turn updated."
-        };
-        UpsertMessage(new ChatTimelineItem(
+        UpsertItem(new ChatTurnItem(
             $"turn-{turn.At.UtcTicks}-{turn.Status}",
-            "Status",
-            BoundText(text),
-            null,
-            false));
+            turn.At,
+            turn.Status,
+            turn.Message is null ? null : BoundText(turn.Message)));
     }
 
-    private void UpsertMessage(ChatTimelineItem item)
+    private void ReplacePermission(string requestId, Func<ChatPermissionItem, ChatPermissionItem> replace)
     {
-        for (var index = 0; index < Messages.Count; index++)
+        var index = IndexOf(requestId);
+        if (index >= 0 && Items[index] is ChatPermissionItem item)
         {
-            if (Messages[index].Id == item.Id)
+            Items[index] = replace(item);
+        }
+    }
+
+    private void ReplaceQuestion(string requestId, Func<ChatQuestionItem, ChatQuestionItem> replace)
+    {
+        var index = IndexOf(requestId);
+        if (index >= 0 && Items[index] is ChatQuestionItem item)
+        {
+            Items[index] = replace(item);
+        }
+    }
+
+    private int IndexOf(string id)
+    {
+        for (var index = 0; index < Items.Count; index++)
+        {
+            if (Items[index].Id == id)
             {
-                Messages[index] = item;
-                return;
+                return index;
             }
         }
 
-        AddMessage(item);
+        return -1;
     }
 
-    private void AddMessage(ChatTimelineItem item)
+    private void UpsertItem(ChatTimelineItem item)
     {
-        Messages.Add(item);
-        while (Messages.Count > MaxMessageCount)
+        var index = IndexOf(item.Id);
+        if (index >= 0)
         {
-            Messages.RemoveAt(0);
+            Items[index] = item;
+            return;
+        }
+
+        AddItem(item);
+    }
+
+    private void AddItem(ChatTimelineItem item)
+    {
+        Items.Add(item);
+        while (Items.Count > MaxItemCount)
+        {
+            Items.RemoveAt(0);
+            IsTruncated = true;
         }
     }
 

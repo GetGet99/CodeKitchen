@@ -178,20 +178,34 @@ public class GallerySampleDataTests
     }
 
     [Fact]
-    public void ToolMatrixCoversEveryKindStatusAndFallback()
+    public void ToolMatrixCrossesEveryKindWithEveryStatus()
     {
         var tools = GallerySampleData.ToolActivities();
         Assert.Equal(
-            Enum.GetValues<ChatToolKind>().ToHashSet(),
-            tools.Select(tool => tool.Kind!.Value).ToHashSet());
-        Assert.Equal(
-            Enum.GetValues<ChatToolStatus>().ToHashSet(),
-            tools.Select(tool => tool.Status).ToHashSet());
-        Assert.Contains(tools, tool => tool.Summary is not null && tool.DisplayContent is not null);
+            Enum.GetValues<ChatToolKind>().Length * Enum.GetValues<ChatToolStatus>().Length,
+            tools.Count);
+        foreach (var kind in Enum.GetValues<ChatToolKind>())
+        {
+            foreach (var status in Enum.GetValues<ChatToolStatus>())
+            {
+                Assert.Contains(tools, tool => tool.Kind == kind && tool.Status == status);
+            }
+        }
+
+        Assert.Contains(tools, tool => tool.Status == ChatToolStatus.Failed && tool.DisplayContent is not null);
+        Assert.Contains(tools, tool => tool.Summary is not null && tool.DisplayContent is null);
         Assert.Contains(tools, tool => tool.Summary is null && tool.DisplayContent is null);
         Assert.Contains(tools, tool => tool.Title is not null && tool.ToolName is null);
         Assert.Contains(tools, tool => tool.Title is null && tool.ToolName is not null);
         Assert.Contains(tools, tool => tool.Title is null && tool.ToolName is null);
+        Assert.Contains(tools, tool => tool.Kind == ChatToolKind.Execute && tool.DisplayContent is not null && tool.DisplayContent.Length > 100);
+    }
+
+    [Fact]
+    public void SessionStatusSamplesCoverEveryChatSessionStatus()
+    {
+        var statuses = GallerySampleData.SessionStatusSamples().Select(session => session.Status).ToHashSet();
+        Assert.Equal(Enum.GetValues<ChatSessionStatus>().ToHashSet(), statuses);
     }
 
     [Fact]
@@ -210,12 +224,12 @@ public class GallerySampleDataTests
     public void TranscriptExercisesMessagesToolsPermissionsAndQuestions()
     {
         var transcript = GallerySampleData.CreateTranscript();
-        Assert.Contains(transcript.Messages, message => message.Speaker == "You");
-        Assert.Contains(transcript.Messages, message => message.Speaker == "Agent");
-        Assert.Contains(transcript.Messages, message => message.Speaker == "Status");
-        Assert.Contains(transcript.Messages, message => message.Tool is not null);
-        Assert.Single(transcript.Permissions);
-        Assert.Single(transcript.Questions);
+        Assert.Contains(transcript.Items.OfType<ChatTextItem>(), message => message.SpeakerName == "You");
+        Assert.Contains(transcript.Items.OfType<ChatTextItem>(), message => message.SpeakerName == "Agent");
+        Assert.Contains(transcript.Items.OfType<ChatTurnItem>(), turn => turn.Status == ChatTurnStatus.Completed);
+        Assert.Contains(transcript.Items.OfType<ChatToolItem>(), item => item.Activity.ToolCallId == "gallery-transcript-tool");
+        Assert.Single(transcript.Items.OfType<ChatPermissionItem>());
+        Assert.Single(transcript.Items.OfType<ChatQuestionItem>());
     }
 
     [Fact]

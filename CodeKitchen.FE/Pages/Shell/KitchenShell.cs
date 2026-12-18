@@ -200,7 +200,7 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     {
         KitchenPage.Setup => new KitchenSetupPage(setupState, toasts),
         KitchenPage.Order => new OrderPage(orderState, orderChatState, Shell, dialogs, toasts),
-        KitchenPage.ChatSession => new ChatSessionPage(orderState, orderChatState, Shell),
+        KitchenPage.ChatSession => new ChatSessionPage(orderState, orderChatState, Shell, dialogs, toasts),
         KitchenPage.Benches => new BenchesPage(benchesState, dialogs, toasts),
         KitchenPage.Logbook => new LogbookPage(logbookState),
         KitchenPage.Settings => new SettingsPage(settingsState, dialogs, toasts),

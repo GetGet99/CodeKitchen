@@ -54,7 +54,10 @@ public sealed partial class ChatToolActivityHeader : IQuickMarkupComponent<UIEle
     }
 
     private static string ToolMetadata(ChatToolActivity activity) =>
-        $"{ToolKindLabel(activity.Kind)} · {ToolStatusText(activity.Status)}";
+        $"{ToolKindLabel(activity.Kind)} · {ToolStatusText(activity.Status)} · {ActivityTime(activity)}";
+
+    internal static string ActivityTime(ChatToolActivity activity) =>
+        activity.At.ToLocalTime().ToString("t");
 
     private static bool IsToolBusy(ChatToolStatus status) =>
         status is ChatToolStatus.Started or ChatToolStatus.Updated;
@@ -115,9 +118,9 @@ public sealed partial class ChatToolActivityHeader : IQuickMarkupComponent<UIEle
         ChatToolKind.Read => Symbol.OpenLocal,
         ChatToolKind.Edit => Symbol.Edit,
         ChatToolKind.Delete => Symbol.Delete,
-        ChatToolKind.Move => Symbol.Folder,
-        ChatToolKind.Search => Symbol.View,
-        ChatToolKind.Execute => Symbol.Play,
+        ChatToolKind.Move => Symbol.Forward,
+        ChatToolKind.Search => Symbol.Find,
+        ChatToolKind.Execute => Symbol.Terminal,
         ChatToolKind.Think => Symbol.Bullets,
         ChatToolKind.Fetch => Symbol.Globe,
         ChatToolKind.SwitchMode => Symbol.Setting,

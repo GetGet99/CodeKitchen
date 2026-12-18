@@ -18,6 +18,19 @@ namespace CodeKitchen.FE.Gallery.Sections;
                     <OrderChatStatusLabel Status=`status` />
                 }
                 <OrderChatStatusLabel Status=`UnavailableStatus` />
+                foreach (var status in `ChatStatuses`) {
+                    <ActiveOrderCard Card=`FirstActiveCard` ChatStatus=`status`
+                                     OpenRequested+=`OnOpenAsync`
+                                     WorkspaceRequested+=`OnWorkspaceAsync`
+                                     ServeRequested+=`OnServeAsync`
+                                     AbandonRequested+=`OnAbandonAsync` />
+                }
+            </StackPanel>
+            <StackPanel Spacing=`KitchenMetrics.ControlGap`>
+                <SectionHeading Title="ChatSessionRow — representative session states" />
+                foreach (var session in `SessionRows`; `session.Id`) {
+                    <ChatSessionRow Session=`session` OpenRequested+=`OnSessionRowOpenAsync` />
+                }
             </StackPanel>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
                 <SectionHeading Title="OrderCardHeader" />
@@ -66,12 +79,31 @@ public sealed partial class OrdersSection : IQuickMarkupComponent<UIElement>
     private readonly OrderCard PlannedBlocked = GallerySampleData.PlannedCards()[1];
     private readonly OrderChatStatus UnavailableStatus = GallerySampleData.UnavailableChatStatus();
     private readonly OrderChatStatus CardChatStatus = new(OrderChatActivity.SessionsIdle, false, null);
+    private readonly OrderCard FirstActiveCard = GallerySampleData.ActiveCards()[0];
+    private readonly IReadOnlyList<ChatSessionSummary> SessionRows =
+    [
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Idle, "row-idle"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Working, "row-working"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.NeedsPermission, "row-permission"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.NeedsQuestion, "row-question"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Failed, "row-failed"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Unavailable, "row-unavailable"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Closed, "row-closed"),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Idle, "row-unrestorable", historyReplay: false, resume: true),
+        GallerySampleData.SessionWithStatus(ChatSessionStatus.Idle, "row-neither", historyReplay: false, resume: false)
+    ];
 
     [QuickMarkupConstructor]
     private void Ctor(GalleryEventLog galleryLog)
     {
         log = galleryLog;
         Init(galleryLog);
+    }
+
+    private Task OnSessionRowOpenAsync(string sessionId)
+    {
+        log.Add($"Orders.ChatSessionRowOpened '{sessionId}'");
+        return Task.CompletedTask;
     }
 
     private Task OnOpenAsync(long number)

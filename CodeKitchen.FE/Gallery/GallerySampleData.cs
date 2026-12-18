@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using CodeKitchen.Contracts.Agents;
 using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Orders;
@@ -17,17 +16,26 @@ public static class GallerySampleData
     public const string MarkdownSample = """
         # Gallery heading
 
-        Use **strong**, *emphasis*, `code`, and a [safe link](https://example.com/gallery).
+        Use **strong**, *emphasis*, ***strong emphasis***, ~~struck~~, `code`, **_nested emphasis_**, and a [safe link](https://example.com/gallery).
+
+        | Name | Value |
+        | --- | --- |
+        | alpha | first gallery row |
+        | beta | second gallery row |
 
         - bullet one
+        - [ ] unfinished gallery task
+        - [x] finished gallery task
         1. numbered one
 
         > quoted sample text
 
+        An [unsafe link](javascript:alert(1)) and an image ![gallery alt text](https://example.com/gallery.png).
+
         ---
 
         ```csharp
-        var sample = "gallery";
+        var sample = "gallery"; // a very long gallery code line that must scroll horizontally instead of wrapping into prose
         ```
         """;
 
@@ -100,6 +108,10 @@ public static class GallerySampleData
             OrderChatActivity.SessionsIdle,
             OrderChatActivity.Completed,
             OrderChatActivity.Working,
+            OrderChatActivity.Starting,
+            OrderChatActivity.Failed,
+            OrderChatActivity.Interrupted,
+            OrderChatActivity.Unavailable,
             OrderChatActivity.NeedsPermission,
             OrderChatActivity.NeedsQuestion
         };
@@ -152,61 +164,59 @@ public static class GallerySampleData
 
     public static IReadOnlyList<ChatToolActivity> ToolActivities()
     {
-        var kinds = new[]
-        {
-            ChatToolKind.Read,
-            ChatToolKind.Edit,
-            ChatToolKind.Delete,
-            ChatToolKind.Move,
-            ChatToolKind.Search,
-            ChatToolKind.Execute,
-            ChatToolKind.Think,
-            ChatToolKind.Fetch,
-            ChatToolKind.SwitchMode,
-            ChatToolKind.Other
-        };
-        var statuses = new[]
-        {
-            ChatToolStatus.Started,
-            ChatToolStatus.Updated,
-            ChatToolStatus.Completed,
-            ChatToolStatus.Failed
-        };
+        var kinds = Enum.GetValues<ChatToolKind>();
+        var statuses = Enum.GetValues<ChatToolStatus>();
         var activities = new List<ChatToolActivity>();
-        for (var index = 0; index < kinds.Length; index++)
+        for (var kindIndex = 0; kindIndex < kinds.Length; kindIndex++)
         {
-            var kind = kinds[index];
-            var status = statuses[index % statuses.Length];
-            string? toolName = $"gallery_{kind.ToString().ToLowerInvariant()}";
-            string? title = $"Gallery {kind} sample";
-            string? summary = index == 0 ? "Gallery tool summary for the expanded sample." : null;
-            string? content = index == 0 ? "Gallery tool content shown when expanded." : null;
-            if (index == 2)
+            for (var statusIndex = 0; statusIndex < statuses.Length; statusIndex++)
             {
-                toolName = null;
-            }
+                var kind = kinds[kindIndex];
+                var status = statuses[statusIndex];
+                string? toolName = $"gallery_{kind.ToString().ToLowerInvariant()}";
+                string? title = $"Gallery {kind} sample";
+                if (kindIndex == 2)
+                {
+                    toolName = null;
+                }
 
-            if (index == 3)
-            {
-                title = null;
-            }
+                if (kindIndex == 3)
+                {
+                    title = null;
+                }
 
-            if (index == 4)
-            {
-                toolName = null;
-                title = null;
-            }
+                if (kindIndex == 4)
+                {
+                    toolName = null;
+                    title = null;
+                }
 
-            activities.Add(new ChatToolActivity(
-                SessionId,
-                SampleTime.AddMinutes(index),
-                $"gallery-tool-{index + 1:D2}",
-                kind,
-                toolName,
-                title,
-                summary,
-                status,
-                content));
+                var isFailed = status == ChatToolStatus.Failed;
+                string? summary = isFailed
+                    ? $"Gallery {kind} failed: the sample operation did not complete."
+                    : kindIndex == 0 && status == ChatToolStatus.Completed
+                        ? "Gallery tool summary for the expanded sample."
+                        : kindIndex == 0 && status == ChatToolStatus.Started
+                            ? "Gallery summary without content."
+                            : null;
+                string? content = isFailed
+                    ? kind == ChatToolKind.Execute
+                        ? "gallery failure: a very long tool output line that must scroll horizontally instead of wrapping into prose and remains selectable"
+                        : $"Gallery {kind} failure output shown when expanded."
+                    : kindIndex == 0 && status == ChatToolStatus.Completed
+                        ? "Gallery tool content shown when expanded."
+                        : null;
+                activities.Add(new ChatToolActivity(
+                    SessionId,
+                    SampleTime.AddMinutes(kindIndex * 4 + statusIndex),
+                    $"gallery-tool-{kindIndex + 1:D2}-{status.ToString().ToLowerInvariant()}",
+                    kind,
+                    toolName,
+                    title,
+                    summary,
+                    status,
+                    content));
+            }
         }
 
         return activities;
@@ -277,8 +287,118 @@ public static class GallerySampleData
                 new ChatQuestionField("base", "Gallery base", ["main", "develop"], false)
             ]);
 
-    public static ChatQuestionView QuestionView(string requestId = "gallery-question-1") =>
-        new(QuestionRequest(requestId), ImmutableDictionary<string, IReadOnlyList<string>>.Empty);
+    public static ChatCapabilities CapabilitiesFor(bool historyReplay, bool resume) =>
+        new(historyReplay, resume, true, true, false, false, true, true, true, false, false, false);
+
+    public static ChatSessionSummary SessionWithStatus(
+        ChatSessionStatus status,
+        string suffix,
+        bool historyReplay = true,
+        bool resume = false) =>
+        new(
+            $"gallery-session-{suffix}",
+            201,
+            "gallery-profile",
+            "Gallery agent",
+            "gallery-external-session",
+            $"Gallery chat session — {status}",
+            status,
+            status == ChatSessionStatus.Idle,
+            CapabilitiesFor(historyReplay, resume),
+            SampleTime,
+            LaterTime);
+
+    public static IReadOnlyList<ChatSessionSummary> SessionStatusSamples() =>
+        Enum.GetValues<ChatSessionStatus>()
+            .Select(status => SessionWithStatus(status, status.ToString().ToLowerInvariant()))
+            .ToList();
+
+    public static IReadOnlyList<AgentProfile> AgentProfiles() =>
+    [
+        new AgentProfile("gallery-profile", "Gallery agent", "/gallery/agent", [])
+    ];
+
+    public static ChatPermissionItem PermissionItem(ChatPermissionRequest request, ChatRequestState state = ChatRequestState.Pending, string? resolved = null) =>
+        new(request.RequestId, request.At, request.Title, request.Description, request.Options, state, resolved, null);
+
+    public static ChatPermissionItem PendingPermissionItem() => PermissionItem(PermissionRequest());
+
+    public static ChatPermissionItem ResolvedPermissionItem() =>
+        PermissionItem(PermissionRequest("gallery-permission-resolved"), ChatRequestState.Resolved, "Allow once");
+
+    public static ChatPermissionItem ManyOptionsPermissionItem()
+    {
+        var request = PermissionRequest("gallery-permission-many") with
+        {
+            Options =
+            [
+                new ChatPermissionOption("allow_once", "Allow once"),
+                new ChatPermissionOption("allow_workspace", "Allow in workspace"),
+                new ChatPermissionOption("allow_always", "Allow always"),
+                new ChatPermissionOption("reject_once", "Reject once"),
+                new ChatPermissionOption("reject_always", "Reject always"),
+                new ChatPermissionOption("ask_later", "Ask me later"),
+                new ChatPermissionOption("allow_shell", "Allow shell commands"),
+                new ChatPermissionOption("deny", "Deny")
+            ]
+        };
+        return PermissionItem(request);
+    }
+
+    public static ChatPermissionItem ZeroOptionsPermissionItem() =>
+        PermissionItem(PermissionRequest("gallery-permission-zero") with { Options = [] });
+
+    public static ChatPermissionItem LongPermissionItem() =>
+        PermissionItem(PermissionRequest("gallery-permission-long") with
+        {
+            Title = "Gallery permission — a deliberately long title that must wrap inside the card without clipping any of the request text",
+            Description = "Gallery sample: the agent wants to run a long and detailed operation whose description wraps across multiple lines inside the permission card on narrow windows."
+        });
+
+    public static ChatQuestionItem QuestionItem(
+        ChatQuestionRequest request,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? selections = null,
+        ChatRequestState state = ChatRequestState.Pending,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? resolved = null) =>
+        new(
+            request.RequestId,
+            request.At,
+            request.Title,
+            request.Fields,
+            selections ?? new Dictionary<string, IReadOnlyList<string>>(),
+            state,
+            resolved,
+            null);
+
+    public static ChatQuestionItem PendingQuestionItem() => QuestionItem(QuestionRequest());
+
+    public static ChatQuestionItem SelectedQuestionItem() =>
+        QuestionItem(
+            QuestionRequest("gallery-question-selected"),
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["features"] = ["Alpha"],
+                ["base"] = ["main"]
+            });
+
+    public static ChatQuestionItem PartialQuestionItem() =>
+        QuestionItem(
+            QuestionRequest("gallery-question-partial"),
+            new Dictionary<string, IReadOnlyList<string>> { ["features"] = ["Beta"] });
+
+    public static ChatQuestionItem ResolvedQuestionItem()
+    {
+        var answers = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["features"] = ["Alpha", "Beta"],
+            ["base"] = ["develop"]
+        };
+        return QuestionItem(
+            QuestionRequest("gallery-question-resolved"),
+            answers,
+            ChatRequestState.Resolved,
+            answers);
+    }
 
     public static ChatTranscript CreateTranscript()
     {

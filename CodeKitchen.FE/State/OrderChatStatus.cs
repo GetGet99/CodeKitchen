@@ -7,6 +7,10 @@ public enum OrderChatActivity
     SessionsIdle,
     Completed,
     Working,
+    Starting,
+    Failed,
+    Interrupted,
+    Unavailable,
     NeedsPermission,
     NeedsQuestion
 }
@@ -28,15 +32,27 @@ public sealed record OrderChatStatus(
             return None;
         }
 
-        var activity = sessions.Any(session => session.Status == ChatSessionStatus.NeedsQuestion)
-            ? OrderChatActivity.NeedsQuestion
-            : sessions.Any(session => session.Status == ChatSessionStatus.NeedsPermission)
-                ? OrderChatActivity.NeedsPermission
-                : sessions.Any(session => session.Status == ChatSessionStatus.Working)
-                    ? OrderChatActivity.Working
-                    : sessions.Any(session => session.LastTurnCompleted)
-                        ? OrderChatActivity.Completed
-                        : OrderChatActivity.SessionsIdle;
+        var open = sessions
+            .Where(session => session.Status != ChatSessionStatus.Closed)
+            .ToArray();
+        var activity =
+            open.Any(session => session.Status == ChatSessionStatus.NeedsQuestion)
+                ? OrderChatActivity.NeedsQuestion
+                : open.Any(session => session.Status == ChatSessionStatus.NeedsPermission)
+                    ? OrderChatActivity.NeedsPermission
+                    : open.Any(session => session.Status == ChatSessionStatus.Working)
+                        ? OrderChatActivity.Working
+                        : open.Any(session => session.Status == ChatSessionStatus.Creating)
+                            ? OrderChatActivity.Starting
+                            : open.Any(session => session.Status == ChatSessionStatus.Failed)
+                                ? OrderChatActivity.Failed
+                                : open.Any(session => session.Status == ChatSessionStatus.Interrupted)
+                                    ? OrderChatActivity.Interrupted
+                                    : open.Any(session => session.Status == ChatSessionStatus.Unavailable)
+                                        ? OrderChatActivity.Unavailable
+                                        : sessions.Any(session => session.LastTurnCompleted)
+                                            ? OrderChatActivity.Completed
+                                            : OrderChatActivity.SessionsIdle;
 
         var unavailable = sessions
             .Where(session => session.Status == ChatSessionStatus.Unavailable
