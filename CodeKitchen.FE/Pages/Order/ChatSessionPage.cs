@@ -5,7 +5,6 @@ using CodeKitchen.FE.State;
 namespace CodeKitchen.FE.Pages.Order;
 
 [QuickMarkup("""
-    using CodeKitchen.FE.Features.Chat;
     bool StickToBottom = true;
     bool ShowJumpToLatest;
     <root>
@@ -16,24 +15,18 @@ namespace CodeKitchen.FE.Pages.Order;
             <RowDefinition />
             <RowDefinition Height=Auto />
         </>>
-            <Border Grid.Row=0 MaxWidth=`KitchenMetrics.ChatContentMaxWidth` HorizontalAlignment=Center>
-            <ChatSessionHeader
-                               OrderLabel=`$"#{Shell.SelectedOrderNumber.GetValueOrDefault():D3}"`
-                               OrderTitle=`state.Detail?.Title ?? ""`
-                               SessionTitle=`chat.SelectedSession?.Title ?? "Chat session"`
-                               AgentProfileName=`chat.SelectedSession?.AgentProfileName ?? ""`
-                               Status=`chat.SelectedSession?.Status ?? ChatSessionStatus.Idle`
-                               Capabilities=`chat.SelectedSession?.Capabilities`
-                               Sessions=`chat.Sessions`
-                               SelectedSession=`chat.SelectedSession`
-                               CanCreateSessions=`chat.CanCreateSessions`
-                               IsPreparingSession=`chat.IsPreparingSession`
-                               BackRequested+=`BackToOrderAsync`
-                               SessionSwitchRequested+=`SwitchSessionAsync`
-                               NewSessionRequested+=`CreateChatSessionAsync` />
-            </Border>
+            <StackPanel Grid.Row=0 HorizontalAlignment=Stretch
+                        Orientation=Horizontal
+                        Spacing=`KitchenMetrics.ControlGap`>
+                <TextBlock Text=`$"#{Shell.SelectedOrderNumber.GetValueOrDefault():D3} · {state.Detail?.Title ?? ""}"`
+                           VerticalAlignment=Center Foreground=`theme.SecondaryText.Value` />
+                <TextBlock Text=`chat.SelectedSession?.Title ?? "Chat session"`
+                           FontSize=`KitchenMetrics.SectionTitleSize`
+                           FontWeight=`FontWeights.SemiBold` VerticalAlignment=Center />
+                <ChatSessionStatusLabel Status=`chat.SelectedSession?.Status ?? ChatSessionStatus.Idle` />
+            </StackPanel>
             <StackPanel Grid.Row=1 Margin=`new Thickness(0,KitchenMetrics.CompactGap,0,0)`
-                        MaxWidth=`KitchenMetrics.ChatContentMaxWidth` HorizontalAlignment=Center>
+                        HorizontalAlignment=Stretch>
                 <WrapPanel Visibility=`Vis(chat.CanCreateSessions
                     && chat.SelectedSession?.Capabilities.AgentConfigurationOptions == true
                     && chat.ConfigurationOptions.Reactive.Count > 0)`>
@@ -54,11 +47,11 @@ namespace CodeKitchen.FE.Pages.Order;
             </StackPanel>
             <StackPanel Grid.Row=2 Spacing=`KitchenMetrics.CompactGap`
                         Margin=`new Thickness(0,KitchenMetrics.CompactGap,0,0)`
-                        MaxWidth=`KitchenMetrics.ChatContentMaxWidth` HorizontalAlignment=Center>
+                        HorizontalAlignment=Stretch>
                 if (`chat.SelectedSession?.Status is ChatSessionStatus.Interrupted or ChatSessionStatus.Unavailable`) {
                     <ChatRecoveryPanel Status=`chat.SelectedSession!.Status`
                                        RetryRequested+=`RetrySelectedSessionAsync`
-                                       NewChatRequested+=`CreateChatSessionAsync` />
+                                       NewChatRequested+=`RequestNewChatAsync` />
                 }
                 <InlineError Message=`state.ErrorMessage ?? ""`
                              Visibility=`Vis(state.ErrorMessage is not null)` />
@@ -72,11 +65,12 @@ namespace CodeKitchen.FE.Pages.Order;
                             && Shell.SelectedChatSessionId is not null)`
                         @Click+=`await ActivateAsync(CancellationToken.None)` />
             </StackPanel>
-            transcriptScroll = <ScrollViewer Grid.Row=3 VerticalScrollMode=Auto VerticalScrollBarVisibility=Auto
+            transcriptScroll = <ScrollViewer Grid.Row=3 HorizontalAlignment=Stretch
+                          VerticalScrollMode=Auto VerticalScrollBarVisibility=Auto
                           AutomationProperties.AutomationId="ChatTranscriptScroll"
                           HorizontalScrollMode=Disabled HorizontalScrollBarVisibility=Disabled>
                 <StackPanel Spacing=`KitchenMetrics.SectionGap` Padding=`KitchenMetrics.CardInsets`
-                            MaxWidth=`KitchenMetrics.ChatContentMaxWidth` HorizontalAlignment=Center>
+                            HorizontalAlignment=Stretch>
                     <LoadingState Label="Opening chat session…" IsActive=`chat.IsOpeningSession`
                                   Visibility=`Vis(chat.IsOpeningSession)` />
                     <TextBlock Text="Earlier messages are no longer shown."
@@ -129,10 +123,10 @@ namespace CodeKitchen.FE.Pages.Order;
             </ScrollViewer>
             <StackPanel Grid.Row=4 Spacing=`KitchenMetrics.CompactGap`
                         Margin=`new Thickness(0,KitchenMetrics.CompactGap,0,0)`
-                        MaxWidth=`KitchenMetrics.ChatContentMaxWidth` HorizontalAlignment=Center
+                        HorizontalAlignment=Stretch
                         Visibility=`Vis(chat.SelectedSession is not null)`>
                 <Button Content="Jump to latest" AutomationProperties.AutomationId="ChatJumpToLatest"
-                        HorizontalAlignment=Center
+                        HorizontalAlignment=Right
                         Visibility=`Vis(ShowJumpToLatest)`
                         @Click+=`await JumpToLatestAsync()` />
                 <InlineError Message="The last turn failed. Sending a new message retries the turn."
@@ -158,29 +152,23 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
     private OrderDetailsState state = null!;
     private OrderChatState chat = null!;
     private KitchenShellState Shell = null!;
-    private WindowDialogService dialogs = null!;
-    private ToastsState toasts = null!;
     private KitchenTheme theme = KitchenTheme.Global;
 
     private ChatTranscript? _watchedTranscript;
     private bool _programmaticScroll;
 
-    public event Func<KitchenRouteRequest, Task>? NavigationRequested;
+    public event Func<Task>? NewChatRequested;
 
     [QuickMarkupConstructor]
     private void Ctor(
         OrderDetailsState orderState,
         OrderChatState orderChat,
-        KitchenShellState shell,
-        WindowDialogService windowDialogs,
-        ToastsState toastState)
+        KitchenShellState shell)
     {
         state = orderState;
         chat = orderChat;
         Shell = shell;
-        dialogs = windowDialogs;
-        toasts = toastState;
-        Init(orderState, orderChat, shell, windowDialogs, toastState);
+        Init(orderState, orderChat, shell);
         if (transcriptScroll is not null)
         {
             transcriptScroll.ViewChanged += OnTranscriptViewChanged;
@@ -214,7 +202,7 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
         }
         else
         {
-            chat.ErrorMessage = "Choose a chat session from the order page.";
+            chat.ErrorMessage = null;
         }
 
         StickToBottom = true;
@@ -360,93 +348,15 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
         return Task.CompletedTask;
     }
 
+    private Task RetrySelectedSessionAsync() => ActivateAsync(CancellationToken.None);
+
+    private Task RequestNewChatAsync() =>
+        NewChatRequested is { } create ? create() : Task.CompletedTask;
+
     private Task ToggleQuestionOptionAsync(string requestId, string fieldId, string option)
     {
         chat.ToggleQuestionOption(requestId, fieldId, option);
         return Task.CompletedTask;
-    }
-
-    private Task BackToOrderAsync() =>
-        RequestNavigationAsync(KitchenPage.Order, Shell.SelectedOrderNumber);
-
-    private async Task SwitchSessionAsync(string sessionId)
-    {
-        Shell.SetRoute(KitchenPage.ChatSession, Shell.SelectedOrderNumber, sessionId);
-        await chat.SelectSessionAsync(sessionId, CancellationToken.None);
-        StickToBottom = true;
-        ShowJumpToLatest = false;
-        AttachTranscript(chat.SelectedTranscript);
-        QueueScrollToBottom();
-    }
-
-    private async Task RetrySelectedSessionAsync()
-    {
-        if (chat.SelectedSession is { } session)
-        {
-            await SwitchSessionAsync(session.Id);
-        }
-    }
-
-    private async Task CreateChatSessionAsync()
-    {
-        var preparation = await chat.PrepareNewSessionAsync(CancellationToken.None);
-        if (!preparation.IsSuccess || preparation.Value is not { } prepared || prepared.RestoreWarning is not { } warning)
-        {
-            if (preparation.IsSuccess)
-            {
-                await CompleteCreateAsync(true);
-            }
-
-            return;
-        }
-
-        var dialog = new ContentDialog
-        {
-            Title = "Chat history cannot be restored",
-            Content = new NewChatSessionForm(
-                chat.Profiles,
-                chat.SelectedProfile,
-                warning).MarkupNode,
-            PrimaryButtonText = "Continue",
-            SecondaryButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Secondary
-        };
-        AutomationProperties.SetAutomationId(dialog, "ChatRestoreWarning");
-        bool accepted;
-        try
-        {
-            accepted = await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
-        }
-        catch
-        {
-            await chat.CancelPreparationAsync(CancellationToken.None);
-            throw;
-        }
-
-        if (!accepted)
-        {
-            await chat.CancelPreparationAsync(CancellationToken.None);
-            return;
-        }
-
-        await CompleteCreateAsync(accepted);
-    }
-
-    private async Task CompleteCreateAsync(bool accepted)
-    {
-        if (await chat.CreatePreparedSessionAsync(accepted, CancellationToken.None))
-        {
-            toasts.Add("Chat session created.");
-            if (chat.SelectedSession is { } session && Shell.SelectedOrderNumber is { } orderNumber)
-            {
-                Shell.SetRoute(KitchenPage.ChatSession, orderNumber, session.Id);
-            }
-
-            StickToBottom = true;
-            ShowJumpToLatest = false;
-            AttachTranscript(chat.SelectedTranscript);
-            QueueScrollToBottom();
-        }
     }
 
     private async Task SendChatPromptAsync()
@@ -484,8 +394,4 @@ public sealed partial class ChatSessionPage : IQuickMarkupComponent<UIElement>
         }
     }
 
-    private Task RequestNavigationAsync(KitchenPage page, long? orderNumber) =>
-        NavigationRequested is { } navigate
-            ? navigate(new KitchenRouteRequest(page, orderNumber))
-            : Task.CompletedTask;
 }

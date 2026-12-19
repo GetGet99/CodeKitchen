@@ -88,7 +88,6 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
         if (_session is not null)
         {
             await _session.DisposeAsync();
-            _session = null;
         }
 
         if (_sessionProvider is not null)
@@ -97,6 +96,7 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
             _sessionProvider = null;
         }
 
+        _session = null;
         if (_context is not null)
         {
             await _context.Lease.DisposeAsync();
@@ -111,7 +111,7 @@ public sealed class CodeKitchenRuntime : IKitchenRuntime
             return;
         }
 
-        _disposed = true;
         await CloseKitchenAsync();
+        _disposed = true;
     }
 }

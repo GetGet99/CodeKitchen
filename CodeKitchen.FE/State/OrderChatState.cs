@@ -90,6 +90,8 @@ public partial class OrderChatState : IAsyncDisposable
 
     public ObservableCollection<ChatSessionSummary> Sessions { get; } = [];
 
+    public event Action? SessionsChanged;
+
     public ObservableCollection<ChatConfigurationOption> ConfigurationOptions { get; } = [];
 
     public ChatSessionPreparation? Preparation { get; private set; }
@@ -138,12 +140,25 @@ public partial class OrderChatState : IAsyncDisposable
         ActionError = null;
         ComposerError = null;
         ConfigurationError = null;
+        if (!canCreateSessions)
+        {
+            _transcripts.Clear();
+            _draftsBySession.Clear();
+            Sessions.Clear();
+            Profiles.Clear();
+            SelectedSession = null;
+            SelectedTranscript = null;
+            SelectedProfile = null;
+            PromptDraft = "";
+            ConfigurationOptions.Clear();
+            IsLoading = false;
+            return;
+        }
+
         try
         {
             var sessionsTask = _chat.ListSessionsAsync(orderNumber, ct);
-            var profilesTask = canCreateSessions
-                ? _profilesApi.ListAsync(ct)
-                : Task.FromResult(Result<IReadOnlyList<AgentProfile>>.Ok(Array.Empty<AgentProfile>()));
+            var profilesTask = _profilesApi.ListAsync(ct);
             await Task.WhenAll(sessionsTask, profilesTask);
             if (generation != Volatile.Read(ref _loadGeneration))
             {
@@ -764,6 +779,8 @@ public partial class OrderChatState : IAsyncDisposable
             SelectedSession = updated;
             GetTranscript(updated.Id).AgentName = updated.AgentProfileName;
         }
+
+        SessionsChanged?.Invoke();
     }
 
     private void ReplaceSessions(IReadOnlyList<ChatSessionSummary> sessions)
@@ -786,6 +803,8 @@ public partial class OrderChatState : IAsyncDisposable
         {
             GetTranscript(SelectedSession.Id).AgentName = SelectedSession.AgentProfileName;
         }
+
+        SessionsChanged?.Invoke();
     }
 
     private void AddOrReplaceSession(ChatSessionSummary session)
@@ -806,6 +825,7 @@ public partial class OrderChatState : IAsyncDisposable
         }
 
         GetTranscript(session.Id).AgentName = session.AgentProfileName;
+        SessionsChanged?.Invoke();
     }
 
     private void ReplaceConfigurationOptions(IReadOnlyList<ChatConfigurationOption> options)

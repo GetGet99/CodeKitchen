@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using CodeKitchen.FE.Composition;
+using CodeKitchen.FE.Features.Terminals;
 using CodeKitchen.FE.Gallery;
+using Microsoft.UI.Windowing;
 
 namespace CodeKitchen.FE;
 
@@ -10,6 +12,9 @@ public partial class App : global::Microsoft.UI.Xaml.Application
     private KitchenUiComposition? _currentUi;
     private GalleryComposition? _gallery;
     private Task? _startupTask;
+    private Task? _windowCloseTask;
+    private MicaWindow? _mainWindow;
+    private bool _allowWindowClose;
     private readonly GalleryLaunchOptions _launch;
 
     /// <summary>
@@ -35,6 +40,7 @@ public partial class App : global::Microsoft.UI.Xaml.Application
 
         var mainWindow = new MicaWindow();
         MainWindow = mainWindow;
+        _mainWindow = mainWindow;
 #if DEBUG
         mainWindow.UseStudio();
 #endif
@@ -50,7 +56,76 @@ public partial class App : global::Microsoft.UI.Xaml.Application
             return;
         }
 
+        mainWindow.AppWindow.Closing += OnWindowClosing;
         _startupTask = InitializeUiAsync(mainWindow);
+    }
+
+    private void OnWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowWindowClose)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        if (_windowCloseTask is null)
+        {
+            _windowCloseTask = CompleteWindowCloseAsync();
+        }
+    }
+
+    private async Task CompleteWindowCloseAsync()
+    {
+        try
+        {
+            if (_startupTask is not null)
+            {
+                await _startupTask;
+            }
+
+            if (_currentUi is not null && !await _currentUi.CloseForApplicationAsync())
+            {
+                return;
+            }
+
+            if (_provider is not null)
+            {
+                await _provider.DisposeAsync();
+                _provider = null;
+            }
+
+            _currentUi = null;
+            _allowWindowClose = true;
+            _mainWindow?.Close();
+        }
+        catch (Exception ex)
+        {
+            _provider?.GetService<ILogger<App>>()?.LogError(ex, "Application shutdown could not complete.");
+            if (_mainWindow is { } window)
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "CodeKitchen could not close",
+                    Content = new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap },
+                    CloseButtonText = "OK"
+                };
+                AutomationProperties.SetAutomationId(dialog, "ApplicationShutdownFailure");
+                try
+                {
+                    await new WindowDialogService(window).ShowAsync(dialog);
+                }
+                catch (Exception dialogError)
+                {
+                    _provider?.GetService<ILogger<App>>()?.LogError(
+                        dialogError,
+                        "The application shutdown failure could not be displayed.");
+                }
+            }
+        }
+        finally
+        {
+            _windowCloseTask = null;
+        }
     }
 
     private async Task InitializeUiAsync(MicaWindow window)
@@ -75,7 +150,8 @@ public partial class App : global::Microsoft.UI.Xaml.Application
                 runtime,
                 new WindowDialogService(window),
                 new WindowFolderPickerService(window),
-                _provider.GetRequiredService<ILogger<KitchenUiComposition>>());
+                _provider.GetRequiredService<ILogger<KitchenUiComposition>>(),
+                _provider.GetRequiredService<ILogger<OrderTerminalTransport>>());
             _currentUi.ContentChanged += content => window.Child = content;
             _currentUi.ActivationRequested += window.Activate;
             window.Child = await _currentUi.CreatePickerAsync(CancellationToken.None);

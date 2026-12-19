@@ -1,0 +1,3 @@
+[submodule "dependencies/UnoTerminal"]
+	path = dependencies/UnoTerminal
+	url = https://github.com/GetGet99/UnoTerminal.git

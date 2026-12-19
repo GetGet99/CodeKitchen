@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading.Channels;
 using CodeKitchen.Application.Abstractions.Chat;
 using CodeKitchen.Application.Abstractions.Persistence;
@@ -11,6 +12,7 @@ using CodeKitchen.Contracts.Benches;
 using CodeKitchen.Contracts.Common;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Orders;
+using CodeKitchen.Contracts.Terminals;
 using CodeKitchen.Git;
 using CodeKitchen.Hosting;
 using CodeKitchen.Platform;
@@ -189,7 +191,7 @@ public class KitchenOpenTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        using var secondProvider = services.BuildServiceProvider();
+        await using var secondProvider = services.BuildServiceProvider();
         var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
 
@@ -206,7 +208,7 @@ public class KitchenOpenTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        using var secondProvider = services.BuildServiceProvider();
+        await using var secondProvider = services.BuildServiceProvider();
         var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
         Assert.Equal(KitchenOpenStatus.Opened, second.Status);
@@ -825,6 +827,215 @@ public class OrderFlowTests : HostingTestBase
 
         var reloaded = await session.Orders.GetAsync(detail.Number, CancellationToken.None);
         Assert.Equal(OrderStatus.Active, reloaded.Value!.Status);
+    }
+
+    [Fact]
+    public async Task Terminal_StartsInActiveBenchAndFinishWaitsForItsProcessExit()
+    {
+        var session = await OpenAndSetupAsync();
+        var order = await CreateAndStartAsync(session, "Terminal session");
+        var started = await session.Terminals.StartAsync(
+            order.Number,
+            new TerminalSize(80, 24),
+            CancellationToken.None);
+
+        Assert.True(started.IsSuccess, started.Error?.Message);
+        var terminal = started.Value!;
+        var outputTask = ReadUntilAsync(terminal, order.Bench!.Path, TimeSpan.FromSeconds(10));
+        Assert.True(terminal.TryWrite(Encoding.UTF8.GetBytes("pwd\r")));
+        Assert.True(await outputTask);
+
+        var finished = await session.Orders.FinishAsync(
+            new FinishOrderRequest(order.Number, FinishDisposition.Served));
+
+        Assert.True(finished.IsSuccess, finished.Error?.Message);
+        Assert.Equal(TerminalSessionState.Exited, terminal.State);
+        Assert.False(terminal.TryWrite(Encoding.UTF8.GetBytes("exit\r")));
+    }
+
+    [Fact]
+    public async Task Terminal_FinishStopsBackgroundProcessesInItsShellSession()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var session = await OpenAndSetupAsync();
+        var order = await CreateAndStartAsync(session, "Terminal process tree");
+        var started = await session.Terminals.StartAsync(
+            order.Number,
+            new TerminalSize(80, 24),
+            CancellationToken.None);
+
+        Assert.True(started.IsSuccess, started.Error?.Message);
+        var terminal = started.Value!;
+        Assert.True(terminal.TryWrite(Encoding.UTF8.GetBytes("sleep 60 & echo CK_CHILD_PID=$!\r")));
+        var processId = await ReadProcessIdAsync(terminal, TimeSpan.FromSeconds(10));
+        Assert.True(processId > 0);
+
+        var finished = await session.Orders.FinishAsync(
+            new FinishOrderRequest(order.Number, FinishDisposition.Served));
+
+        Assert.True(finished.IsSuccess, finished.Error?.Message);
+        Assert.True(await WaitForProcessExitAsync(processId, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task Terminal_CannotStartForAnOrderWithoutAnActiveBench()
+    {
+        var session = await OpenAndSetupAsync();
+        var created = await session.Orders.CreateAsync(new CreateOrderRequest("Planned terminal"), CancellationToken.None);
+
+        var started = await session.Terminals.StartAsync(
+            created.Value!.Number,
+            new TerminalSize(80, 24),
+            CancellationToken.None);
+
+        Assert.False(started.IsSuccess);
+        Assert.Equal(KitchenErrorCode.InvalidOrderState, started.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Terminal_CannotConnectThroughAnotherOrdersWorkspace()
+    {
+        var session = await OpenAndSetupAsync();
+        var firstOrder = await CreateAndStartAsync(session, "First terminal order");
+        var secondOrder = await CreateAndStartAsync(session, "Second terminal order");
+        var started = await session.Terminals.StartAsync(
+            firstOrder.Number,
+            new TerminalSize(80, 24),
+            CancellationToken.None);
+        Assert.True(started.IsSuccess, started.Error?.Message);
+
+        var connected = await session.Terminals.ConnectAsync(
+            secondOrder.Number,
+            started.Value!.Id,
+            CancellationToken.None);
+
+        Assert.False(connected.IsSuccess);
+        Assert.Equal(KitchenErrorCode.TerminalSessionNotFound, connected.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Terminal_KitchenShutdownCanResumeAfterFailure()
+    {
+        var session = await OpenAndSetupAsync();
+        var order = await CreateAndStartAsync(session, "Terminal shutdown retry");
+        var stopped = await session.Terminals.StopAllAsync(CancellationToken.None);
+        Assert.True(stopped.IsSuccess, stopped.Error?.Message);
+
+        var resumed = await session.Terminals.ResumeAfterShutdownFailureAsync(CancellationToken.None);
+        Assert.True(resumed.IsSuccess, resumed.Error?.Message);
+
+        var started = await session.Terminals.StartAsync(
+            order.Number,
+            new TerminalSize(80, 24),
+            CancellationToken.None);
+        Assert.True(started.IsSuccess, started.Error?.Message);
+    }
+
+    [Fact]
+    public async Task Terminal_KitchenCloseCompletesWithUndeliveredOutput()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var session = await OpenAndSetupAsync();
+        var order = await CreateAndStartAsync(session, "Terminal output shutdown");
+        var started = await session.Terminals.StartAsync(
+            order.Number,
+            new TerminalSize(80, 24),
+            CancellationToken.None);
+        Assert.True(started.IsSuccess, started.Error?.Message);
+        Assert.True(started.Value!.TryWrite(Encoding.UTF8.GetBytes("yes\r")));
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+        var stopped = await session.Terminals.StopAllAsync(CancellationToken.None);
+        Assert.True(stopped.IsSuccess, stopped.Error?.Message);
+
+        await Runtime.CloseKitchenAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    private static async Task<bool> ReadUntilAsync(
+        ITerminalSessionConnection terminal,
+        string expected,
+        TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        var text = new StringBuilder();
+        await foreach (var chunk in terminal.ReadOutputAsync(cts.Token))
+        {
+            text.Append(Encoding.UTF8.GetString(chunk.Span));
+            if (text.ToString().Contains(expected, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static async Task<int> ReadProcessIdAsync(
+        ITerminalSessionConnection terminal,
+        TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        var text = new StringBuilder();
+        await foreach (var chunk in terminal.ReadOutputAsync(cts.Token))
+        {
+            text.Append(Encoding.UTF8.GetString(chunk.Span));
+            var marker = text.ToString().LastIndexOf("CK_CHILD_PID=", StringComparison.Ordinal);
+            if (marker < 0)
+            {
+                continue;
+            }
+
+            var digits = new string(text.ToString()[(marker + "CK_CHILD_PID=".Length)..]
+                .TakeWhile(char.IsDigit)
+                .ToArray());
+            if (int.TryParse(digits, out var processId))
+            {
+                return processId;
+            }
+        }
+
+        return 0;
+    }
+
+    private static async Task<bool> WaitForProcessExitAsync(int processId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var statPath = $"/proc/{processId}/stat";
+            try
+            {
+                if (!File.Exists(statPath))
+                {
+                    return true;
+                }
+
+                var stat = await File.ReadAllTextAsync(statPath);
+                var closingParenthesis = stat.LastIndexOf(')');
+                if (closingParenthesis >= 0
+                    && closingParenthesis + 2 < stat.Length
+                    && stat[closingParenthesis + 2] is 'Z' or 'X')
+                {
+                    return true;
+                }
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return false;
     }
 }
 

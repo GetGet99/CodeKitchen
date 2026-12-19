@@ -29,6 +29,8 @@
   <ItemGroup>
     <ProjectReference Include="..\CodeKitchen.Contracts\CodeKitchen.Contracts.csproj" />
     <ProjectReference Include="..\CodeKitchen.Hosting\CodeKitchen.Hosting.csproj" />
+    <ProjectReference Include="..\dependencies\UnoTerminal\src\UnoTerminal.Contracts\UnoTerminal.Contracts.csproj" />
+    <ProjectReference Include="..\dependencies\UnoTerminal\src\UnoTerminal.FE\UnoTerminal.FE.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="QuickMarkup.Uno" />

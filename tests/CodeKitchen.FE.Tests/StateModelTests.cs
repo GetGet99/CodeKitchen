@@ -2090,6 +2090,8 @@ public sealed class FakeKitchenRuntime : IKitchenRuntime
 
     public Task CloseKitchenAsync() => Task.CompletedTask;
 
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
     public Task<Result<IReadOnlyList<RecentKitchen>>> GetRecentAsync(CancellationToken ct) =>
         RecentHandler?.Invoke(ct)
         ?? Task.FromResult(Result<IReadOnlyList<RecentKitchen>>.Ok(Array.Empty<RecentKitchen>()));

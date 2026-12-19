@@ -1,15 +1,11 @@
-using CodeKitchen.FE;
 using CodeKitchen.FE.State;
 
 namespace CodeKitchen.FE.Pages.Order;
 
 [QuickMarkup("""
-    using CodeKitchen.FE.Pages.Board;
     <root>
         <Grid>
-            <StackPanel Spacing=`KitchenMetrics.SectionGap` MaxWidth=960>
-                <Button Content="← Back to board" AutomationProperties.AutomationId="OrderBack"
-                        HorizontalAlignment=Left @Click+=`await RequestNavigationAsync(KitchenPage.Board, null)` />
+            <StackPanel Spacing=`KitchenMetrics.SectionGap` MaxWidth=`KitchenMetrics.ContentMaxWidth`>
                 <LoadingState Label="Loading order…" IsActive=`state.IsLoading`
                               Visibility=`Vis(state.IsLoading)` />
                 <InlineError Message=`state.ErrorMessage ?? ""`
@@ -20,7 +16,7 @@ namespace CodeKitchen.FE.Pages.Order;
                         @Click+=`await ActivateAsync(CancellationToken.None)` />
                 <StackPanel Visibility=`Vis(state.Detail is not null)` Spacing=`KitchenMetrics.CompactGap`>
                     <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
-                        <TextBlock Text=`$"#{state.Detail?.Number:D3}"` FontSize=24
+                        <TextBlock Text=`$"#{state.Detail?.Number:D3}"` FontSize=`KitchenMetrics.PageTitleSize`
                                    FontWeight=`FontWeights.SemiBold` />
                         <OrderStatusLabel Status=`state.Detail?.Status ?? OrderStatus.Planned` />
                         <TextBlock Visibility=`Vis(state.Detail?.Bench is not null)`
@@ -54,58 +50,6 @@ namespace CodeKitchen.FE.Pages.Order;
                                       Height=`KitchenMetrics.ProgressIndicatorSize` />
                     </StackPanel>
                 </StackPanel>
-                <StackPanel Visibility=`Vis(state.Detail is not null)` Spacing=`KitchenMetrics.ControlGap`
-                            Margin=`new Thickness(0,KitchenMetrics.SectionGap,0,0)`>
-                    <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`>
-                        <SectionHeading Title="Chat sessions" />
-                        <ProgressRing IsActive=`chat.IsLoading` Visibility=`Vis(chat.IsLoading)`
-                                      Width=`KitchenMetrics.ProgressIndicatorSize`
-                                      Height=`KitchenMetrics.ProgressIndicatorSize` />
-                    </StackPanel>
-                    <InlineError Message=`chat.ErrorMessage ?? ""`
-                                 Visibility=`Vis(chat.ErrorMessage is not null)` />
-                    <Button Content="Retry chat load" AutomationProperties.AutomationId="ChatRetry"
-                            HorizontalAlignment=Left
-                            Visibility=`Vis(chat.ErrorMessage is not null && state.Detail is not null)`
-                            @Click+=`await RetryChatAsync()` />
-                    <TextBlock Visibility=`Vis(!chat.IsLoading && chat.ErrorMessage is null && chat.Sessions.Reactive.Count == 0)`
-                               Text=`chat.CanCreateSessions ? "No chat sessions yet. Start one when you are ready to work with an agent." : "No chat sessions were created for this order."`
-                               TextWrapping=Wrap />
-                    <StackPanel Spacing=`KitchenMetrics.CompactGap`
-                                Visibility=`Vis(chat.Sessions.Reactive.Count > 0)`>
-                        foreach (var session in `chat.Sessions.Reactive`; `session.Id`) {
-                            <ChatSessionRow Session=`session`
-                                            OpenRequested+=`OpenChatSessionAsync` />
-                        }
-                    </StackPanel>
-                    <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.ControlGap`
-                                Visibility=`Vis(chat.CanCreateSessions && chat.Profiles.Reactive.Count > 0)`>
-                        <ComboBox Header="Agent profile" MinWidth=`KitchenMetrics.FormFieldWidth`
-                                  ItemsSource=`chat.Profiles`
-                                  SelectedItem=`chat.SelectedProfile`
-                                  SelectedItem+=>`selected => chat.SelectedProfile = selected as AgentProfile`
-                                  AutomationProperties.AutomationId="ChatAgentProfile"
-                                  AutomationProperties.Name="Agent profile"
-                                  ItemTemplate=template (AgentProfile? profile) {
-                                      <TextBlock Text=`profile?.DisplayName` />
-                                  } />
-                        <Button Content="New chat" AutomationProperties.AutomationId="ChatNewSession"
-                                IsEnabled=`!chat.IsPreparingSession`
-                                VerticalAlignment=Bottom @Click+=`await CreateChatSessionAsync()` />
-                        <ProgressRing IsActive=`chat.IsPreparingSession`
-                                      Width=`KitchenMetrics.ProgressIndicatorSize`
-                                      Height=`KitchenMetrics.ProgressIndicatorSize` />
-                    </StackPanel>
-                    <StackPanel Orientation=Horizontal Spacing=`KitchenMetrics.CompactGap`
-                                Visibility=`Vis(chat.CanCreateSessions && chat.Profiles.Reactive.Count == 0 && !chat.IsLoading)`>
-                        <TextBlock Text="Configure an agent profile in Settings to start a chat."
-                                   VerticalAlignment=Center />
-                        <Button Content="Open Settings" AutomationProperties.AutomationId="ChatOpenSettings"
-                                @Click+=`await RequestNavigationAsync(KitchenPage.Settings, null)` />
-                    </StackPanel>
-                    <InlineError Message=`chat.ActionError ?? ""`
-                                 Visibility=`Vis(chat.ActionError is not null)` />
-                </StackPanel>
             </StackPanel>
         </Grid>
     </root>
@@ -113,7 +57,6 @@ namespace CodeKitchen.FE.Pages.Order;
 public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
 {
     private OrderDetailsState state = null!;
-    private OrderChatState chat = null!;
     private KitchenShellState Shell = null!;
     private WindowDialogService dialogs = null!;
     private ToastsState toasts = null!;
@@ -126,113 +69,45 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
     [QuickMarkupConstructor]
     private void Ctor(
         OrderDetailsState orderState,
-        OrderChatState orderChat,
         KitchenShellState shell,
         WindowDialogService windowDialogs,
         ToastsState toastState)
     {
         state = orderState;
-        chat = orderChat;
         Shell = shell;
         dialogs = windowDialogs;
         toasts = toastState;
-        Init(orderState, orderChat, Shell, windowDialogs, toastState);
+        Init(orderState, shell, windowDialogs, toastState);
     }
 
-    public async Task ActivateAsync(CancellationToken ct)
-    {
-        if (Shell.SelectedOrderNumber is not { } number)
-        {
-            return;
-        }
-
-        await state.LoadAsync(number, ct);
-        await chat.LoadOrderAsync(
-            number,
-            state.Detail?.Status == OrderStatus.Active,
-            ct);
-    }
-
-    private Task OpenChatSessionAsync(string sessionId) =>
-        RequestNavigationAsync(KitchenPage.ChatSession, Shell.SelectedOrderNumber, sessionId);
-
-    private async Task CreateChatSessionAsync()
-    {
-        var preparation = await chat.PrepareNewSessionAsync(CancellationToken.None);
-        if (!preparation.IsSuccess || preparation.Value is not { } prepared)
-        {
-            return;
-        }
-
-        var accepted = prepared.RestoreWarning is null;
-        if (prepared.RestoreWarning is { } warning)
-        {
-            var dialog = new ContentDialog
-            {
-                Title = "Chat history cannot be restored",
-                Content = new NewChatSessionForm(chat.Profiles, chat.SelectedProfile, warning).MarkupNode,
-                PrimaryButtonText = "Continue",
-                SecondaryButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Secondary
-            };
-            AutomationProperties.SetAutomationId(dialog, "ChatRestoreWarning");
-            try
-            {
-                accepted = await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
-            }
-            catch
-            {
-                await chat.CancelPreparationAsync(CancellationToken.None);
-                throw;
-            }
-        }
-
-        if (!accepted)
-        {
-            await chat.CancelPreparationAsync(CancellationToken.None);
-            return;
-        }
-
-        if (await chat.CreatePreparedSessionAsync(accepted, CancellationToken.None))
-        {
-            toasts.Add("Chat session created.");
-            if (chat.SelectedSession is { } session)
-            {
-                await OpenChatSessionAsync(session.Id);
-            }
-        }
-    }
-
-    private Task RetryChatAsync() =>
-        state.Detail is { } order
-            ? chat.LoadOrderAsync(order.Number, order.Status == OrderStatus.Active, CancellationToken.None)
-            : Task.CompletedTask;
+    public Task ActivateAsync(CancellationToken ct) =>
+        Shell.SelectedOrderNumber is { } number ? state.LoadAsync(number, ct) : Task.CompletedTask;
 
     private async Task ServeAsync()
     {
-        var number = state.Detail?.Number;
+        if (state.Detail is not { } order || !await ConfirmTerminalShutdownAsync(order, "Serve"))
+        {
+            return;
+        }
+
         if (await state.ServeAsync())
         {
-            if (number is { } servedNumber)
-            {
-                toasts.Add($"Order #{servedNumber:D3} served.");
-            }
-
-            await RequestNavigationAsync(KitchenPage.Board, null);
+            toasts.Add($"Order #{order.Number:D3} served.");
+            await NavigateToBoardAsync();
         }
     }
 
     private async Task AbandonAsync()
     {
-        var number = state.Detail?.Number;
+        if (state.Detail is not { } order || !await ConfirmTerminalShutdownAsync(order, "Abandon"))
+        {
+            return;
+        }
+
         if (await state.AbandonAsync())
         {
-            if (number is { } abandonedNumber)
-            {
-                toasts.Add($"Order #{abandonedNumber:D3} abandoned.");
-            }
-
-            await RequestNavigationAsync(KitchenPage.Board, null);
+            toasts.Add($"Order #{order.Number:D3} abandoned.");
+            await NavigateToBoardAsync();
         }
     }
 
@@ -243,33 +118,52 @@ public sealed partial class OrderPage : IQuickMarkupComponent<UIElement>
             return;
         }
 
+        var message = order.Bench is null
+            ? "This resets the bench working tree and abandons the order. Ignored files are preserved."
+            : "This resets the bench working tree and abandons the order. Ignored files are preserved. "
+                + "Integrated terminal processes for this order will be stopped.";
         var dialog = new ContentDialog
         {
             Title = $"Discard changes and abandon order #{order.Number:D3}?",
-            Content = new TextBlock
-            {
-                Text = "This resets the bench working tree and abandons the order. Ignored files are preserved.",
-                TextWrapping = TextWrapping.Wrap
-            },
+            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "Discard and abandon",
             SecondaryButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Secondary
         };
-        if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
+        AutomationProperties.SetAutomationId(dialog, "OrderDiscardConfirmation");
+        if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary
+            && await state.AbandonAndDiscardAsync())
         {
-            if (await state.AbandonAndDiscardAsync())
-            {
-                toasts.Add($"Order #{order.Number:D3} abandoned.");
-                await RequestNavigationAsync(KitchenPage.Board, null);
-            }
+            toasts.Add($"Order #{order.Number:D3} abandoned.");
+            await NavigateToBoardAsync();
         }
     }
 
-    private Task RequestNavigationAsync(KitchenPage page, long? orderNumber) =>
-        RequestNavigationAsync(page, orderNumber, null);
+    private async Task<bool> ConfirmTerminalShutdownAsync(OrderDetail order, string action)
+    {
+        if (order.Bench is null)
+        {
+            return true;
+        }
 
-    private Task RequestNavigationAsync(KitchenPage page, long? orderNumber, string? sessionId) =>
+        var dialog = new ContentDialog
+        {
+            Title = $"{action} order #{order.Number:D3}?",
+            Content = new TextBlock
+            {
+                Text = $"Integrated terminal processes for this order will be stopped before bench {order.Bench.Number:D2} is released.",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = action,
+            SecondaryButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Secondary
+        };
+        AutomationProperties.SetAutomationId(dialog, $"Order{action}Confirmation");
+        return await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
+    }
+
+    private Task NavigateToBoardAsync() =>
         NavigationRequested is { } navigate
-            ? navigate(new KitchenRouteRequest(page, orderNumber, sessionId))
+            ? navigate(new KitchenRouteRequest(KitchenPage.Board, null))
             : Task.CompletedTask;
 }

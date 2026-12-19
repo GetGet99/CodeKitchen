@@ -8,7 +8,7 @@ namespace CodeKitchen.FE.Gallery.Sections;
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
                 <SectionHeading Title="How to open a section" />
                 <TextBlock Text="Launch with --gallery, --gallery=<section>, --gallery <section>, or CODEKITCHEN_GALLERY=<section>. Closing the window exits the Gallery and discards all local state." TextWrapping=Wrap />
-                <TextBlock Text="Sections: overview, foundations, shared, controls, orders, benches, chat, forms, feedback. An unknown section name opens Overview with a warning banner." TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
+                <TextBlock Text="Sections: overview, foundations, shared, controls, orders, benches, chat, terminals, forms, feedback. An unknown section name opens Overview with a warning banner." TextWrapping=Wrap Foreground=`theme.SecondaryText.Value` />
             </StackPanel>
             <StackPanel Spacing=`KitchenMetrics.ControlGap`>
                 <SectionHeading Title="Fake-data rules" />

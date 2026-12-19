@@ -12,6 +12,7 @@ using CodeKitchen.Contracts.Git;
 using CodeKitchen.Contracts.Kitchens;
 using CodeKitchen.Contracts.Operations;
 using CodeKitchen.Contracts.Orders;
+using CodeKitchen.Contracts.Terminals;
 
 namespace CodeKitchen.Application;
 
@@ -34,7 +35,8 @@ public sealed class KitchenSession(
     IWorkspaceApi workspace,
     IOperationApi operations,
     IKitchenSetupApi setupApi,
-    IChatApi chatApi)
+    IChatApi chatApi,
+    IOrderTerminalApi terminalApi)
     : IKitchenSession
 {
     public IKitchenSetupApi Setup { get; } = new SetupApi(setupApi, reconcile);
@@ -54,6 +56,8 @@ public sealed class KitchenSession(
     public IOperationApi Operations { get; } = operations;
 
     public IChatApi Chat { get; } = chatApi;
+
+    public IOrderTerminalApi Terminals { get; } = terminalApi;
 
     public IKitchenEvents Events { get; } = events;
 
@@ -88,17 +92,11 @@ public sealed class KitchenSession(
             return await startOrder.ExecuteAsync(request);
         }
 
-        public async Task<Result<OrderDetail>> FinishAsync(FinishOrderRequest request)
-        {
-            await reconcile.ExecuteAsync(CancellationToken.None);
-            return await finishOrder.ExecuteAsync(request);
-        }
+        public Task<Result<OrderDetail>> FinishAsync(FinishOrderRequest request) =>
+            finishOrder.ExecuteAsync(request);
 
-        public async Task<Result<OrderDetail>> AbandonAndDiscardAsync(long orderNumber)
-        {
-            await reconcile.ExecuteAsync(CancellationToken.None);
-            return await finishOrder.AbandonAndDiscardAsync(orderNumber);
-        }
+        public Task<Result<OrderDetail>> AbandonAndDiscardAsync(long orderNumber) =>
+            finishOrder.AbandonAndDiscardAsync(orderNumber);
     }
 
     private sealed class BenchApi(

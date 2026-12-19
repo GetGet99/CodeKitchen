@@ -31,6 +31,9 @@ namespace CodeKitchen.FE.Gallery;
             <NavigationViewItem Content="Chat" Tag=`GallerySectionId.Chat`
                                 Icon=`new SymbolIcon { Symbol = Symbol.Message }`
                                 AutomationProperties.AutomationId="GalleryNavChat" />
+            <NavigationViewItem Content="Terminals" Tag=`GallerySectionId.Terminals`
+                                Icon=`new SymbolIcon { Symbol = Symbol.Keyboard }`
+                                AutomationProperties.AutomationId="GalleryNavTerminals" />
             <NavigationViewItem Content="Forms" Tag=`GallerySectionId.Forms`
                                 Icon=`new SymbolIcon { Symbol = Symbol.Edit }`
                                 AutomationProperties.AutomationId="GalleryNavForms" />
@@ -129,6 +132,7 @@ public sealed partial class GalleryShell : IQuickMarkupComponent<UIElement>, IDi
         GallerySectionId.Orders => new OrdersSection(log),
         GallerySectionId.Benches => new BenchesSection(log),
         GallerySectionId.Chat => new ChatSection(log),
+        GallerySectionId.Terminals => new TerminalsSection(log),
         GallerySectionId.Forms => new FormsSection(log, dialogs),
         GallerySectionId.Feedback => new FeedbackSection(log, toasts),
         _ => new OverviewSection(log)
@@ -141,7 +145,7 @@ public sealed partial class GalleryShell : IQuickMarkupComponent<UIElement>, IDi
             return;
         }
 
-        _activeSection?.DisposeEffects();
+        DisposeActiveSection();
         _activeSection = CreateSection(section);
         contentHost.Content = _activeSection.MarkupNode;
         SelectNavigationItem(section);
@@ -218,8 +222,18 @@ public sealed partial class GalleryShell : IQuickMarkupComponent<UIElement>, IDi
         }
 
         _disposed = true;
+        DisposeActiveSection();
+        DisposeEffects();
+    }
+
+    private void DisposeActiveSection()
+    {
+        if (_activeSection is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+
         _activeSection?.DisposeEffects();
         _activeSection = null;
-        DisposeEffects();
     }
 }

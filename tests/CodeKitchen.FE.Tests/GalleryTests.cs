@@ -23,6 +23,7 @@ public class GalleryLaunchOptionsTests
     [InlineData("--gallery=chat", GallerySectionId.Chat)]
     [InlineData("--gallery=CHAT", GallerySectionId.Chat)]
     [InlineData("--gallery=benches", GallerySectionId.Benches)]
+    [InlineData("--gallery=terminals", GallerySectionId.Terminals)]
     public void EqualsFormSelectsSection(string arg, GallerySectionId expected)
     {
         var options = GalleryLaunchOptions.Parse([arg], null);

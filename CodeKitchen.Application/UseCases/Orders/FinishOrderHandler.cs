@@ -1,5 +1,6 @@
 using CodeKitchen.Application.Abstractions.Events;
 using CodeKitchen.Application.Abstractions.Chat;
+using CodeKitchen.Application.Abstractions.Terminal;
 using CodeKitchen.Application.Abstractions.Git;
 using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
@@ -26,20 +27,13 @@ public sealed class FinishOrderHandler(
     IFileSystem fileSystem,
     BenchSafetyChecker safetyChecker,
     IGitMutationGate mutationGate,
-    IOrderChatLifecycleGuard chatLifecycleGuard)
+    IOrderChatLifecycleGuard chatLifecycleGuard,
+    IOrderTerminalLifecycleGuard terminalLifecycleGuard)
 {
     public async Task<Result<OrderDetail>> ExecuteAsync(FinishOrderRequest request)
     {
         using var gate = await mutationGate.EnterAsync(CancellationToken.None);
         var ct = CancellationToken.None;
-        var chatGuardResult = await chatLifecycleGuard.AcquireFinishGuardAsync(request.OrderNumber, ct);
-        if (!chatGuardResult.IsSuccess)
-        {
-            return Result<OrderDetail>.Fail(chatGuardResult.Error!);
-        }
-
-        await using var chatGuard = chatGuardResult.Value!;
-
         var readResult = await LoadAsync(request.OrderNumber, ct);
         if (!readResult.IsSuccess)
         {
@@ -60,21 +54,33 @@ public sealed class FinishOrderHandler(
                     "Retry the start or release the bench before abandoning the order.");
             }
 
+            var plannedChatGuard = await chatLifecycleGuard.AcquireFinishGuardAsync(request.OrderNumber, ct);
+            if (!plannedChatGuard.IsSuccess)
+            {
+                return Result<OrderDetail>.Fail(plannedChatGuard.Error!);
+            }
+
+            await using var plannedGuard = plannedChatGuard.Value!;
             return await FinishWithoutBenchAsync(order, target, ct);
         }
 
-        if (order.Status is not (OrderStatus.Active or OrderStatus.Paused) || bench is null)
+        if (order.Status is not (OrderStatus.Active or OrderStatus.Paused)
+            || bench is null
+            || bench.AssignedOrderNumber != order.Number
+            || bench.State != BenchState.Occupied)
         {
             return Result<OrderDetail>.Fail(
                 KitchenErrorCode.InvalidOrderState,
                 $"Order #{order.Number:D3} is {order.Status} and cannot be finished.");
         }
 
-        var preflight = await safetyChecker.CheckFinishAsync(order, bench, ct);
-        if (!preflight.IsSuccess)
+        var chatGuardResult = await chatLifecycleGuard.AcquireFinishGuardAsync(request.OrderNumber, ct);
+        if (!chatGuardResult.IsSuccess)
         {
-            return Result<OrderDetail>.Fail(preflight.Error!);
+            return Result<OrderDetail>.Fail(chatGuardResult.Error!);
         }
+
+        await using var chatGuard = chatGuardResult.Value!;
 
         OperationHandle operation;
         await using (var start = await unitOfWorkFactory.BeginAsync(false, ct))
@@ -84,6 +90,20 @@ public sealed class FinishOrderHandler(
                 new OperationStart(OperationKind.BenchRelease, order.Number, bench.Number, null),
                 ct);
             await start.CommitAsync(ct);
+        }
+
+        var terminalGuardResult = await terminalLifecycleGuard.AcquireFinishGuardAsync(order.Number, ct);
+        if (!terminalGuardResult.IsSuccess)
+        {
+            return await FailAsync(operation, terminalGuardResult.Error! with { OperationId = operation.Id });
+        }
+
+        await using var terminalGuard = terminalGuardResult.Value!;
+
+        var preflight = await safetyChecker.CheckFinishAsync(order, bench, ct);
+        if (!preflight.IsSuccess)
+        {
+            return await FailSafetyCheckAsync(operation, bench, preflight.Error!);
         }
 
         OrderDetail detail;
@@ -121,14 +141,6 @@ public sealed class FinishOrderHandler(
     {
         using var gate = await mutationGate.EnterAsync(CancellationToken.None);
         var ct = CancellationToken.None;
-        var chatGuardResult = await chatLifecycleGuard.AcquireFinishGuardAsync(orderNumber, ct);
-        if (!chatGuardResult.IsSuccess)
-        {
-            return Result<OrderDetail>.Fail(chatGuardResult.Error!);
-        }
-
-        await using var chatGuard = chatGuardResult.Value!;
-
         var readResult = await LoadAsync(orderNumber, ct);
         if (!readResult.IsSuccess)
         {
@@ -136,23 +148,23 @@ public sealed class FinishOrderHandler(
         }
 
         var (order, bench) = readResult.Value!;
-        if (order.Status is not (OrderStatus.Active or OrderStatus.Paused) || bench is null)
+        if (order.Status is not (OrderStatus.Active or OrderStatus.Paused)
+            || bench is null
+            || bench.AssignedOrderNumber != order.Number
+            || bench.State != BenchState.Occupied)
         {
             return Result<OrderDetail>.Fail(
                 KitchenErrorCode.InvalidOrderState,
                 $"Order #{order.Number:D3} is {order.Status} and cannot be abandoned with discard.");
         }
 
-        if (!fileSystem.DirectoryExists(bench.Path))
+        var chatGuardResult = await chatLifecycleGuard.AcquireFinishGuardAsync(orderNumber, ct);
+        if (!chatGuardResult.IsSuccess)
         {
-            return Result<OrderDetail>.Fail(KitchenErrorCode.BenchMissing, $"Bench {bench.Number:D2} is missing on disk.");
+            return Result<OrderDetail>.Fail(chatGuardResult.Error!);
         }
 
-        var preflight = await safetyChecker.CheckDiscardAsync(order, bench, ct);
-        if (!preflight.IsSuccess)
-        {
-            return Result<OrderDetail>.Fail(preflight.Error!);
-        }
+        await using var chatGuard = chatGuardResult.Value!;
 
         OperationHandle operation;
         await using (var start = await unitOfWorkFactory.BeginAsync(false, ct))
@@ -162,6 +174,32 @@ public sealed class FinishOrderHandler(
                 new OperationStart(OperationKind.BenchRelease, order.Number, bench.Number, null),
                 ct);
             await start.CommitAsync(ct);
+        }
+
+        var terminalGuardResult = await terminalLifecycleGuard.AcquireFinishGuardAsync(order.Number, ct);
+        if (!terminalGuardResult.IsSuccess)
+        {
+            return await FailAsync(operation, terminalGuardResult.Error! with { OperationId = operation.Id });
+        }
+
+        await using var terminalGuard = terminalGuardResult.Value!;
+
+        if (!fileSystem.DirectoryExists(bench.Path))
+        {
+            return await FailAsync(
+                operation,
+                new KitchenError(
+                    KitchenErrorCode.BenchMissing,
+                    $"Bench {bench.Number:D2} is missing on disk.",
+                    null,
+                    null,
+                    operation.Id));
+        }
+
+        var preflight = await safetyChecker.CheckDiscardAsync(order, bench, ct);
+        if (!preflight.IsSuccess)
+        {
+            return await FailSafetyCheckAsync(operation, bench, preflight.Error!);
         }
 
         await journal.AppendAsync(operation, "# abandoning with discard", ct);
@@ -181,7 +219,7 @@ public sealed class FinishOrderHandler(
         var afterDiscard = await safetyChecker.CheckDiscardAsync(order, bench, ct);
         if (!afterDiscard.IsSuccess)
         {
-            return await FailAsync(operation, afterDiscard.Error! with { OperationId = operation.Id });
+            return await FailSafetyCheckAsync(operation, bench, afterDiscard.Error!);
         }
 
         OrderDetail detail;
@@ -299,5 +337,35 @@ public sealed class FinishOrderHandler(
         await journal.FailAsync(fail, operation, error, ct);
         await fail.CommitAsync(ct);
         return Result<OrderDetail>.Fail(error);
+    }
+
+    private async Task<Result<OrderDetail>> FailSafetyCheckAsync(
+        OperationHandle operation,
+        Bench bench,
+        KitchenError error)
+    {
+        var health = error.Code switch
+        {
+            KitchenErrorCode.BenchNotClean => BenchHealth.Dirty,
+            KitchenErrorCode.WrongBranchCheckedOut
+                or KitchenErrorCode.BranchAlreadyCheckedOut
+                or KitchenErrorCode.GitOperationInProgress => BenchHealth.Broken,
+            _ => (BenchHealth?)null
+        };
+
+        if (health is { } value)
+        {
+            await using var update = await unitOfWorkFactory.BeginAsync(false, CancellationToken.None);
+            var current = await update.Benches.GetAsync(bench.Number, CancellationToken.None);
+            if (current is not null && current.Health != value)
+            {
+                current.MarkHealth(value, error.Message);
+                await update.Benches.UpdateAsync(current, CancellationToken.None);
+                await update.CommitAsync(CancellationToken.None);
+                events.Publish(new BenchChanged(current.Number, BenchChange.HealthChanged, clock.UtcNow));
+            }
+        }
+
+        return await FailAsync(operation, error with { OperationId = operation.Id });
     }
 }

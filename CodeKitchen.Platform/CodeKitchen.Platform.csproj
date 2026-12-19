@@ -6,5 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="..\CodeKitchen.Application\CodeKitchen.Application.csproj" />
     <ProjectReference Include="..\CodeKitchen.Contracts\CodeKitchen.Contracts.csproj" />
+    <PackageReference Include="Porta.Pty" />
   </ItemGroup>
 </Project>

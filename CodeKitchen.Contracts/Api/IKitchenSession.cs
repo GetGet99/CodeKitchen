@@ -22,6 +22,8 @@ public interface IKitchenSession : IAsyncDisposable
 
     IChatApi Chat { get; }
 
+    IOrderTerminalApi Terminals { get; }
+
     IKitchenEvents Events { get; }
 
     IKitchenActivationApi Activation { get; }

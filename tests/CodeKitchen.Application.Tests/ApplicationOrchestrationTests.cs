@@ -5,6 +5,7 @@ using CodeKitchen.Application.Abstractions.Git;
 using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
 using CodeKitchen.Application.Abstractions.Platform;
+using CodeKitchen.Application.Abstractions.Terminal;
 using CodeKitchen.Application.Domain.Kitchens;
 using CodeKitchen.Application.Domain.Operations;
 using CodeKitchen.Application.Events;
@@ -43,6 +44,7 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
     private ReleaseBenchOwnershipHandler _release = null!;
     private CreateOrderHandler _create = null!;
     private TestOrderChatLifecycleGuard _chatLifecycle = null!;
+    private TestOrderTerminalLifecycleGuard _terminalLifecycle = null!;
 
     public async Task InitializeAsync()
     {
@@ -77,6 +79,7 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
         var journal = new OperationJournal(new MemoryLogStore(), layout, context, _events, clock);
         var gate = new SemaphoreGitMutationGate();
         _chatLifecycle = new TestOrderChatLifecycleGuard();
+        _terminalLifecycle = new TestOrderTerminalLifecycleGuard();
         var resolver = new BaseRefResolver(_git, _git);
         var safety = new BenchSafetyChecker(_git, layout, fileSystem, context);
 
@@ -106,7 +109,8 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
             fileSystem,
             safety,
             gate,
-            _chatLifecycle);
+            _chatLifecycle,
+            _terminalLifecycle);
         _remove = new RemoveBenchHandler(
             _factory,
             _git,
@@ -202,6 +206,31 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
         var order = await DetailsAsync(orderNumber);
         Assert.Equal(OrderStatus.Active, order.Status);
         Assert.Equal(BenchState.Occupied, order.Bench!.State);
+    }
+
+    [Fact]
+    public async Task FinishOrder_WhenTerminalShutdownFails_SkipsSafetyCheckAndKeepsBenchAssigned()
+    {
+        var started = await StartAsync("Terminal shutdown failure");
+        var statusCheckCount = _git.WorktreeStatusCalls;
+        _terminalLifecycle.Error = new KitchenError(
+            KitchenErrorCode.TerminalShutdownFailed,
+            "The terminal process could not be confirmed stopped.",
+            null,
+            "Retry after checking the terminal process.",
+            null);
+
+        var result = await _finish.ExecuteAsync(
+            new FinishOrderRequest(started.Number, FinishDisposition.Served));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(KitchenErrorCode.TerminalShutdownFailed, result.Error!.Code);
+        Assert.Equal(statusCheckCount, _git.WorktreeStatusCalls);
+        var order = await DetailsAsync(started.Number);
+        Assert.Equal(OrderStatus.Active, order.Status);
+        Assert.Equal(BenchState.Occupied, order.Bench!.State);
+        Assert.Equal(started.Number, Assert.Single(_terminalLifecycle.OrdersStopped));
+        Assert.Equal(OperationState.Failed, (await ListOperationsAsync()).Last().State);
     }
 
     [Fact]
@@ -448,6 +477,8 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
 
         public Dictionary<string, WorktreeStatus> Statuses { get; } = new(StringComparer.Ordinal);
 
+        public int WorktreeStatusCalls { get; private set; }
+
         public void SetBranch(string path, string? branch) =>
             _worktrees[path] = _worktrees[path] with { Branch = branch };
 
@@ -481,8 +512,10 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
         public Task<string?> GetWorktreeRevisionAsync(string worktreePath, string revision, CancellationToken ct) =>
             Task.FromResult<string?>("base");
 
-        public Task<WorktreeStatus> GetWorktreeStatusAsync(string path, CancellationToken ct) =>
-            Task.FromResult(Statuses.TryGetValue(path, out var status)
+        public Task<WorktreeStatus> GetWorktreeStatusAsync(string path, CancellationToken ct)
+        {
+            WorktreeStatusCalls++;
+            return Task.FromResult(Statuses.TryGetValue(path, out var status)
                 ? status
                 : new WorktreeStatus(
                     _worktrees.TryGetValue(path, out var info) ? info.Branch : null,
@@ -490,6 +523,7 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
                     true,
                     null,
                     string.Empty));
+        }
 
         public Task<GitResult> FetchAsync(string remote, string branch) =>
             Task.FromResult(Success());
@@ -605,6 +639,28 @@ public class ApplicationOrchestrationTests : IAsyncLifetime
             Task.FromResult(Error is null
                 ? Result<IAsyncDisposable>.Ok(new EmptyGuard())
                 : Result<IAsyncDisposable>.Fail(Error));
+
+        private sealed class EmptyGuard : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class TestOrderTerminalLifecycleGuard : IOrderTerminalLifecycleGuard
+    {
+        public KitchenError? Error { get; set; }
+
+        public List<long> OrdersStopped { get; } = [];
+
+        public Task<Result<IAsyncDisposable>> AcquireFinishGuardAsync(
+            long orderNumber,
+            CancellationToken ct)
+        {
+            OrdersStopped.Add(orderNumber);
+            return Task.FromResult(Error is null
+                ? Result<IAsyncDisposable>.Ok(new EmptyGuard())
+                : Result<IAsyncDisposable>.Fail(Error));
+        }
 
         private sealed class EmptyGuard : IAsyncDisposable
         {

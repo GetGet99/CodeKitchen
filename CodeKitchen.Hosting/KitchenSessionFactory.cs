@@ -5,6 +5,7 @@ using CodeKitchen.Application.Abstractions.Git;
 using CodeKitchen.Application.Abstractions.Operations;
 using CodeKitchen.Application.Abstractions.Persistence;
 using CodeKitchen.Application.Abstractions.Platform;
+using CodeKitchen.Application.Abstractions.Terminal;
 using CodeKitchen.Application.UseCases.Benches;
 using CodeKitchen.Application.UseCases.Git;
 using CodeKitchen.Application.UseCases.Kitchens;
@@ -41,6 +42,9 @@ public sealed class KitchenSessionFactory
         services.AddSingleton<ChatCoordinator>();
         services.AddSingleton<IChatApi>(sp => sp.GetRequiredService<ChatCoordinator>());
         services.AddSingleton<IOrderChatLifecycleGuard>(sp => sp.GetRequiredService<ChatCoordinator>());
+        services.AddSingleton<OrderTerminalCoordinator>();
+        services.AddSingleton<IOrderTerminalApi>(sp => sp.GetRequiredService<OrderTerminalCoordinator>());
+        services.AddSingleton<IOrderTerminalLifecycleGuard>(sp => sp.GetRequiredService<OrderTerminalCoordinator>());
 
         services.AddSingleton<IUnitOfWorkFactory>(_ => new SqliteUnitOfWorkFactory(context.DatabasePath));
         services.AddSingleton<IKitchenInstanceLease>(context.Lease);

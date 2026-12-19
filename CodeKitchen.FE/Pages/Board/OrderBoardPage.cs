@@ -185,6 +185,11 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
 
     private async Task ServeConfirmed(OrderCard card)
     {
+        if (card.Bench is not null && !await ConfirmTerminalShutdownAsync(card, "Serve"))
+        {
+            return;
+        }
+
         if (await board.FinishAsync(card.Number, FinishDisposition.Served))
         {
             toasts.Add($"Order #{card.Number:D3} served.");
@@ -195,6 +200,11 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
     {
         if (card.Bench?.Health == BenchHealth.Ok)
         {
+            if (!await ConfirmTerminalShutdownAsync(card, "Abandon"))
+            {
+                return;
+            }
+
             if (await board.FinishAsync(card.Number, FinishDisposition.Abandoned))
             {
                 toasts.Add($"Order #{card.Number:D3} abandoned.");
@@ -203,18 +213,23 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
             return;
         }
 
+        var discardMessage = card.Bench is null
+            ? "This resets the bench working tree and abandons the order. Ignored files are preserved."
+            : "This resets the bench working tree and abandons the order. Ignored files are preserved. "
+                + "Integrated terminal processes for this order will be stopped.";
         var dialog = new ContentDialog
         {
             Title = $"Discard changes and abandon order #{card.Number:D3}?",
             Content = new TextBlock
             {
-                Text = "This resets the bench working tree and abandons the order. Ignored files are preserved.",
+                Text = discardMessage,
                 TextWrapping = TextWrapping.Wrap
             },
             PrimaryButtonText = "Discard and abandon",
             SecondaryButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Secondary
         };
+        AutomationProperties.SetAutomationId(dialog, $"BoardDiscardConfirmation_{card.Number}");
         if (await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             if (await board.AbandonAndDiscardAsync(card.Number))
@@ -230,5 +245,24 @@ public sealed partial class OrderBoardPage : IQuickMarkupComponent<UIElement>
         {
             toasts.Add($"Order #{number:D3} abandoned.");
         }
+    }
+
+    private async Task<bool> ConfirmTerminalShutdownAsync(OrderCard card, string action)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = $"{action} order #{card.Number:D3}?",
+            Content = new TextBlock
+            {
+                Text = $"Integrated terminal processes for this order will be stopped before bench "
+                    + $"{card.Bench!.Number:D2} is released.",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = action,
+            SecondaryButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Secondary
+        };
+        AutomationProperties.SetAutomationId(dialog, $"Board{action}Confirmation_{card.Number}");
+        return await dialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
     }
 }

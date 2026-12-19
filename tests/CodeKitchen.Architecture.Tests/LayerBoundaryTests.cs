@@ -90,9 +90,11 @@ public class LayerBoundaryTests
     {
         var project = ReadProjectFile("CodeKitchen.FE/CodeKitchen.FE.csproj");
         var references = ExtractProjectReferences(project);
-        Assert.Equal(2, references.Count);
+        Assert.Equal(4, references.Count);
         Assert.Contains("CodeKitchen.Contracts", references);
         Assert.Contains("CodeKitchen.Hosting", references);
+        Assert.Contains("UnoTerminal.Contracts", references);
+        Assert.Contains("UnoTerminal.FE", references);
     }
 
     [Fact]

@@ -3,7 +3,7 @@ using CodeKitchen.Contracts.Kitchens;
 
 namespace CodeKitchen.Contracts.Api;
 
-public interface IKitchenRuntime
+public interface IKitchenRuntime : IAsyncDisposable
 {
     IAppSettingsApi Settings { get; }
 

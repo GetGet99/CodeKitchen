@@ -27,6 +27,9 @@ public enum KitchenErrorCode
     ChatSessionUnavailable,
     ChatCapabilityUnsupported,
     ChatLifecycleBlocked,
+    TerminalSessionNotFound,
+    TerminalStartupFailed,
+    TerminalShutdownFailed,
     OperationFailed,
     Unexpected
 }

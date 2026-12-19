@@ -1,4 +1,5 @@
 using CodeKitchen.Application.Abstractions.Platform;
+using CodeKitchen.Application.Abstractions.Terminal;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CodeKitchen.Platform;
@@ -9,6 +10,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IPersistentProcessRunner, PersistentProcessRunner>();
+        services.AddSingleton<ITerminalProcessHost, PortaTerminalProcessHost>();
         services.AddSingleton<IProcessStarter, ProcessStarter>();
         services.AddSingleton<IShellRunner, ShellRunner>();
         services.AddSingleton<IFileSystem, FileSystem>();

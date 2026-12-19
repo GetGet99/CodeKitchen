@@ -9,6 +9,7 @@ public enum GallerySectionId
     Orders,
     Benches,
     Chat,
+    Terminals,
     Forms,
     Feedback
 }
@@ -130,6 +131,7 @@ public sealed record GalleryLaunchOptions(
         "orders" => GallerySectionId.Orders,
         "benches" => GallerySectionId.Benches,
         "chat" => GallerySectionId.Chat,
+        "terminals" => GallerySectionId.Terminals,
         "forms" => GallerySectionId.Forms,
         "feedback" => GallerySectionId.Feedback,
         _ => null

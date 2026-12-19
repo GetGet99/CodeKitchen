@@ -290,7 +290,7 @@ public class InstanceConformanceTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        using var secondProvider = services.BuildServiceProvider();
+        await using var secondProvider = services.BuildServiceProvider();
         var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
 
@@ -308,7 +308,7 @@ public class InstanceConformanceTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        using var secondProvider = services.BuildServiceProvider();
+        await using var secondProvider = services.BuildServiceProvider();
         var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
 

@@ -6,7 +6,6 @@ public enum KitchenPage
     Setup,
     Board,
     Order,
-    ChatSession,
     Benches,
     Logbook,
     Settings
