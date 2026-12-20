@@ -25,7 +25,10 @@ public sealed class PortaTerminalProcessHost : ITerminalProcessHost
             Environment = new Dictionary<string, string>
             {
                 ["TERM"] = "xterm-256color",
-                ["COLORTERM"] = "truecolor"
+                ["COLORTERM"] = "truecolor",
+                ["TERM_PROGRAM"] = string.Empty,
+                ["TERM_SESSION_ID"] = string.Empty,
+                ["SHELL_SESSION_DIR"] = string.Empty
             }
         };
 
