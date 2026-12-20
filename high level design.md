@@ -313,21 +313,24 @@ into a god class.
 
 ### 5.1 App-level services
 
-Built once at application start:
+Built once at application start and shared by product windows:
 
 - `IKitchenRegistry` (global `kitchens.db`)
 - `IAppSettingsApi` (global settings)
+- `IAgentProfilesApi` (global agent profiles)
 - `IGitProbe` (identity resolution; the per-kitchen probe is bound to a repository root)
 - `IKitchenPathLayout`
 - `IKitchenInstanceCoordinator`
 - `IProcessRunner`, `IFileSystem`, `IClock`
 - `IWorkspaceLauncher`
-- `CodeKitchenRuntime`
+
+`IKitchenRuntime` is resolved from a separate async service scope for each window. Each runtime owns
+at most one kitchen session.
 
 ### 5.2 Open-kitchen sequence
 
-`CodeKitchenRuntime` (Hosting) owns lifecycle, but the preparation rules live in an Application use
-case, not in the composition root:
+The owning window's `CodeKitchenRuntime` (Hosting) owns kitchen lifecycle, but preparation rules live
+in an Application use case, not in the composition root:
 
 1. The UI calls `IKitchenRuntime.OpenKitchenAsync(folder)`.
 2. Hosting calls `OpenKitchenHandler.PrepareAsync(folder)`.
@@ -342,10 +345,12 @@ case, not in the composition root:
    `kitchens/{id}/.lock` and, when it wins, opens a small activation endpoint (Unix domain socket or
    named pipe) for the lifetime of the session.
    - If the lock is held, it tries the endpoint with a short timeout and sends `activate`.
-   - `Acquired` returns a lease; `ActivatedExisting` means another instance was raised and this one
-     must exit; `Failed` means the lock is held but the owner is unreachable.
-8. On `ActivatedExisting`, Hosting returns `KitchenOpenResult(ActivatedExistingInstance)` and the UI
-   exits without opening a database.
+   - `Acquired` returns a lease; `ActivatedExisting` means the owner was raised; `Failed` means the
+     lock is held but the owner is unreachable.
+8. On `ActivatedExisting`, Hosting returns
+   `KitchenOpenResult(ActivatedExistingInstance)` without opening a database. A second process exits;
+   another window in the same process stays at its picker and reports that the existing window was
+   focused.
 9. The kitchen database is opened and migrated. If the schema is newer than the app, the open is
    refused instead of risking corruption.
 10. The handler returns an `OpenKitchenContext` containing the kitchen id, repository root, database
@@ -353,14 +358,14 @@ case, not in the composition root:
 11. Hosting builds the per-kitchen service provider and `IKitchenSession` from that context.
 12. Hosting calls `ReconcileKitchenHandler`, which marks interrupted operations and compares database
     rows with `git worktree list --porcelain` and branch existence.
-13. The session is returned to the UI as `KitchenOpenResult(Opened)`. The runtime keeps it as the
-    current kitchen.
+13. The session is returned to the UI as `KitchenOpenResult(Opened)`. That window's runtime keeps it
+    as its current kitchen.
 14. If any step after the lease fails, Hosting disposes the partial provider and releases the lease.
 
 Closing a kitchen calls `IKitchenRuntime.CloseKitchenAsync()`, which disposes the session, releases
 the lease, and disposes the per-kitchen service provider. Releasing the lease closes the activation
-endpoint and the lock. The UI disposes its `KitchenUiComposition` and replaces all feature state
-models so no stale order or bench state leaks across kitchens.
+endpoint and the lock. The UI disposes its kitchen state and replaces it before opening another kitchen
+in the same window.
 
 ### 5.3 Per-kitchen services
 
@@ -381,43 +386,27 @@ bench data between requests.
 
 ```csharp
 var services = new ServiceCollection();
-
-services.AddCodeKitchenPlatform();
-services.AddCodeKitchenStorage();
-services.AddCodeKitchenGit();
-services.AddCodeKitchenApplication();
 services.AddCodeKitchenHosting();
 
-var runtime = services.BuildServiceProvider().GetRequiredService<IKitchenRuntime>();
-
-var opened = await runtime.OpenKitchenAsync(folderPath, cancellationToken);
-
-if (opened.Status == KitchenOpenStatus.ActivatedExistingInstance)
-{
-    Shutdown();
-    return;
-}
-
-if (opened.Status == KitchenOpenStatus.Failed)
-{
-    ShowError(opened.Error!);
-    return;
-}
-
-currentUi = new KitchenUiComposition(opened.Session!, runtime.Settings, hostWindow);
-SetWindowContent(currentUi.CreateShell());
+var appProvider = services.BuildServiceProvider();
+var windowScope = appProvider.CreateAsyncScope();
+var runtime = windowScope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
+var windowUi = new KitchenUiComposition(
+    runtime,
+    windowDialogs,
+    folderPicker,
+    logger,
+    terminalLogger);
+SetWindowContent(await windowUi.CreatePickerAsync(cancellationToken));
 ```
 
-`currentUi` is an app-level field, disposed when the window closes or another kitchen is opened.
-
-`KitchenUiComposition` is the frontend composition root. It builds feature state models through
-their constructors, creates `KitchenShell` through its generated QuickMarkup constructor, and owns
-the shell and models for the window lifetime. `KitchenShell` owns the active route view. Neither
-exposes an `IServiceProvider`. On window close or when another kitchen is opened, the app disposes
-the composition and calls
-`IKitchenRuntime.CloseKitchenAsync()`; the runtime owns the session and lease.
-`ActivatedExistingInstance` is a successful handoff, not an error, so the second process exits
-quietly.
+The application retains `appProvider` until its last product window closes. Each window host owns its
+`Window`, async service scope, runtime, and `KitchenUiComposition`. The composition builds feature
+state models and the shell; `KitchenShell` owns the active route view. Neither exposes an
+`IServiceProvider`. Closing a window first safely closes its kitchen, then disposes the window scope.
+Closing the last window also disposes `appProvider`. Closing a kitchen leaves its window open at the
+picker. `ActivatedExistingInstance` is a successful handoff: another process exits, while a second
+window in the same process stays at its picker.
 
 #### 5.4.1 QuickMarkup and dependency injection
 
@@ -1781,22 +1770,23 @@ it takes effect on the next bench activation.
 The app holds an exclusive OS file lock at `kitchens/{id}/.lock` for the session lifetime and opens a
 small activation endpoint (Unix domain socket or named pipe) named from the kitchen id.
 
-A second instance that resolves the same `git_common_dir`:
+A second process or another window that resolves the same `git_common_dir`:
 
 1. Fails to acquire the lock.
 2. Connects to the owner's activation endpoint with a short timeout and sends `activate`.
 3. The owner acknowledges receipt and publishes a `KitchenActivationRequest` through
    `IKitchenActivationApi`; the shell's pump raises and focuses the window, best effort.
-4. The second instance exits successfully. This is a handoff, not an error.
+4. A second process exits successfully. A second window in the same process stays at its picker and
+   reports the handoff. Neither opens a second session for that kitchen.
 
 If the endpoint is unreachable or times out, the second instance shows the existing "kitchen is
 already open" error. Window focus is best effort and never changes a successful handoff. The
 single-instance guarantee is the file lock.
 
 The lock and endpoint are released automatically when the process dies, so there is no stale lock
-file to clean up. Different kitchens can be open in different instances; their per-kitchen databases
-are independent, and the global `kitchens.db` uses the same WAL and busy-timeout rules for the short
-registry writes.
+file to clean up. Different kitchens can be open in separate windows in the same process or in
+different processes. Their per-kitchen databases are independent, and the global `kitchens.db` uses
+the same WAL and busy-timeout rules for the short registry writes.
 
 ### 12.2 Serialized git mutations
 
@@ -2033,13 +2023,13 @@ persistence written in steps 1-5 stay for later stages.
 
 ### Architecture
 
-- One application window owns exactly one kitchen; opening another disposes the first.
+- Each window owns at most one kitchen. Different windows may own different kitchens concurrently.
 - Product terms are used in code where they describe the product concept.
 - `Contracts` is separate from `Application` so the UI cannot accidentally depend on business or
   infrastructure types.
 - The UI project is renamed `CodeKitchen.FE`; the application title and executable remain
   `CodeKitchen`.
-- `KitchenUiComposition` is the frontend composition root. It constructs per-kitchen states and the
+- Each window has a `KitchenUiComposition` that constructs state for its current kitchen and the
   shell; the shell creates and disposes route views. QuickMarkup components never see a provider.
 - QuickMarkup constructor parameters are the frontend injection point. Constructor args carry stable
   dependencies; reactive refs carry changing data.
@@ -2065,8 +2055,8 @@ persistence written in steps 1-5 stay for later stages.
 - The setup dialog suggests `origin/HEAD` when no default ref is saved yet.
 - Releasing a bench detaches its HEAD best-effort so the served branch is no longer checked out and
   can later be cleaned up.
-- A second instance that resolves the same kitchen activates the owner's window when the platform
-  allows it, then exits; otherwise it shows the lock error.
+- A second process or window that resolves the same kitchen activates the owner's window when the
+  platform allows it. The second process exits; the second window remains at its picker.
 - The frontend is Fluent-first: native controls and theme resources, no custom brushes or hardcoded
   sizes unless a theme resource cannot express the design.
 - Agent guardrails live in `AGENTS.md`, which maps each project document to the area it owns.

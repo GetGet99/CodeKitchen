@@ -76,7 +76,8 @@ CodeKitchen.FE -> CodeKitchen.Hosting -> adapters -> CodeKitchen.Application -> 
 - `Storage.Sqlite`, `Git`, and `Platform` implement ports and make no business decisions.
 - `Hosting` is the only backend composition root. The UI never constructs adapters; its own
   `KitchenUiComposition` creates state models and the shell.
-- `KitchenShell` owns active route-page views; the composition owns the shell and per-kitchen states.
+- `KitchenShell` owns active route-page views; each window composition owns its shell and current
+  kitchen state.
 - The frontend talks only to feature APIs and receives DTOs.
 - No static mutable stores, no god provider, no service locator for business services.
 - Business logic is stateless per request. Durable state lives in SQLite.
@@ -153,8 +154,9 @@ contracts. These rules are the non-negotiable subset:
   QuickMarkup diagnostics and is not a substitute for a successful build.
 - QuickMarkup is reactive, not MVVM. Use `[QuickRefs]` for screen state and
   `[QuickMarkupConstructor]` parameters for dependencies.
-- `KitchenUiComposition` creates per-kitchen state and the shell. `KitchenShell` owns active route
-  views; the composition owns the shell lifetime. Never place a provider in a component.
+- Each window's `KitchenUiComposition` creates state for its current kitchen and the shell.
+  `KitchenShell` owns active route views; the composition owns the shell lifetime. Never place a
+  provider in a component.
 - Constructor arguments are stable and evaluated once. Changing data goes through reactive refs or
   `required` refs, including when a parent passes it to a child in markup.
 - `provide`/`inject` is for stable shell context only, not for business services.

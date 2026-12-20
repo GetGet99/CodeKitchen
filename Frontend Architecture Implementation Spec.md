@@ -235,7 +235,7 @@ Use `KitchenMetrics` for repeated measurements and keep simple one-use layout in
 ### Kitchen shell
 
 - Use a native Fluent navigation control for Order Board, Logbook, Benches, and Settings, plus the
-  kitchen identity and Close Kitchen action.
+  kitchen identity, New Window action, and Close Kitchen action.
 - Keep page content in a scrollable content region with `KitchenMetrics.PageInset`.
 - Keep the operation feed in a stable shell location so it remains visible during navigation.
 - Keep toast presentation and window-bound dialog ownership at the shell/composition boundary.

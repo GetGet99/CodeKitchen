@@ -38,8 +38,9 @@ public class HostingTestBase : IAsyncLifetime
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        Provider = services.BuildServiceProvider();
-        Runtime = Provider.GetRequiredService<IKitchenRuntime>();
+        Provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        Scope = Provider.CreateAsyncScope();
+        Runtime = Scope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
         PathLayout = Provider.GetRequiredService<IKitchenPathLayout>();
 
         var processRunner = new ProcessRunner();
@@ -64,11 +65,19 @@ public class HostingTestBase : IAsyncLifetime
         Assert.True(result.Success, $"git {string.Join(' ', args)} failed: {result.StandardError}");
     }
 
+    protected async Task RunGitInAsync(string workingDirectory, string[] args)
+    {
+        var result = await Git.RunAsync(args, workingDirectory);
+        Assert.True(result.Success, $"git {string.Join(' ', args)} failed: {result.StandardError}");
+    }
+
     protected string Home { get; }
 
     protected string Root { get; }
 
     protected ServiceProvider Provider { get; }
+
+    protected AsyncServiceScope Scope { get; }
 
     protected IKitchenRuntime Runtime { get; }
 
@@ -106,6 +115,7 @@ public class HostingTestBase : IAsyncLifetime
     public async Task DisposeAsync()
     {
         Environment.SetEnvironmentVariable("CODEKITCHEN_HOME", null);
+        await Scope.DisposeAsync();
         await Provider.DisposeAsync();
         try
         {
@@ -191,12 +201,71 @@ public class KitchenOpenTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        await using var secondProvider = services.BuildServiceProvider();
-        var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
+        await using var secondProvider =
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var secondScope = secondProvider.CreateAsyncScope();
+        var secondRuntime = secondScope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
 
         Assert.Equal(KitchenOpenStatus.ActivatedExistingInstance, second.Status);
         Assert.Null(second.Session);
+    }
+
+    [Fact]
+    public async Task SeparateRuntimeScopes_CanKeepDifferentKitchensOpen()
+    {
+        var secondRoot = Path.Combine(Path.GetTempPath(), "ck-repo", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(secondRoot);
+            await RunGitInAsync(secondRoot, ["init", "-b", "main"]);
+            await RunGitInAsync(secondRoot, ["config", "user.email", "test@codekitchen.local"]);
+            await RunGitInAsync(secondRoot, ["config", "user.name", "CodeKitchen Test"]);
+            await File.WriteAllTextAsync(Path.Combine(secondRoot, "README.md"), "hello\n");
+            await RunGitInAsync(secondRoot, ["add", "."]);
+            await RunGitInAsync(secondRoot, ["commit", "-m", "initial"]);
+
+            await using var secondScope = Provider.CreateAsyncScope();
+            var secondRuntime = secondScope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
+            Assert.NotSame(Runtime, secondRuntime);
+
+            try
+            {
+                var first = await OpenAsync(Runtime, Root);
+                var second = await OpenAsync(secondRuntime, secondRoot);
+
+                Assert.Equal(KitchenOpenStatus.Opened, first.Status);
+                Assert.Equal(KitchenOpenStatus.Opened, second.Status);
+
+                var setup = await second.Session!.Setup.SaveSetupAsync(
+                    new SaveKitchenSetupRequest("main", "", 15, 20, null),
+                    CancellationToken.None);
+                Assert.True(setup.IsSuccess, setup.Error?.Message);
+
+                await Runtime.CloseKitchenAsync();
+
+                var board = await second.Session.Board.GetAsync(CancellationToken.None);
+                Assert.True(board.IsSuccess, board.Error?.Message);
+            }
+            finally
+            {
+                await secondRuntime.CloseKitchenAsync();
+            }
+        }
+        finally
+        {
+            try
+            {
+                await Runtime.CloseKitchenAsync();
+            }
+            finally
+            {
+                if (Directory.Exists(secondRoot))
+                {
+                    Directory.Delete(secondRoot, recursive: true);
+                }
+            }
+        }
     }
 
     [Fact]
@@ -208,8 +277,10 @@ public class KitchenOpenTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        await using var secondProvider = services.BuildServiceProvider();
-        var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
+        await using var secondProvider =
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var secondScope = secondProvider.CreateAsyncScope();
+        var secondRuntime = secondScope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
         Assert.Equal(KitchenOpenStatus.Opened, second.Status);
     }

@@ -4,7 +4,7 @@ using CodeKitchen.Contracts.Terminals;
 
 namespace CodeKitchen.FE.Composition;
 
-public sealed class KitchenUiComposition : IAsyncDisposable
+public sealed class KitchenUiComposition
 {
     private readonly IKitchenRuntime _runtime;
     private readonly WindowDialogService _dialogs;
@@ -43,6 +43,8 @@ public sealed class KitchenUiComposition : IAsyncDisposable
     public event Action<UIElement>? ContentChanged;
 
     public event Action? ActivationRequested;
+
+    public event Func<Task>? NewWindowRequested;
 
     public async Task<KitchenOpenResult> OpenFolderAsync(string folder)
     {
@@ -116,6 +118,7 @@ public sealed class KitchenUiComposition : IAsyncDisposable
             _toasts);
         _kitchenShell = kitchenShell;
         kitchenShell.CloseKitchenRequested += CloseKitchenToPickerAsync;
+        kitchenShell.NewWindowRequested += RequestNewWindowAsync;
         return kitchenShell.MarkupNode;
     }
 
@@ -284,20 +287,15 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         }
     }
 
-    public async Task<bool> CloseForApplicationAsync()
+    public async Task<bool> CloseForWindowAsync()
     {
-        if (!await CloseCurrentKitchenAsync())
+        if (_disposed)
         {
-            return false;
+            return true;
         }
 
-        try
+        if (!await CloseCurrentKitchenAsync())
         {
-            await _runtime.DisposeAsync();
-        }
-        catch (Exception ex)
-        {
-            await ShowShutdownFailureAsync(ex.Message);
             return false;
         }
 
@@ -560,6 +558,8 @@ public sealed class KitchenUiComposition : IAsyncDisposable
                 _operationFeed = null;
                 if (_kitchenShell is not null)
                 {
+                    _kitchenShell.CloseKitchenRequested -= CloseKitchenToPickerAsync;
+                    _kitchenShell.NewWindowRequested -= RequestNewWindowAsync;
                     await _kitchenShell.DisposeAsync();
                 }
 
@@ -580,24 +580,13 @@ public sealed class KitchenUiComposition : IAsyncDisposable
         }
     }
 
+    private Task RequestNewWindowAsync() =>
+        NewWindowRequested?.Invoke() ?? Task.CompletedTask;
+
     private void DisposePickerPage()
     {
         _pickerPage?.DisposeEffects();
         _pickerPage = null;
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        if (!await CloseForApplicationAsync())
-        {
-            throw new InvalidOperationException("The kitchen could not be safely shut down.");
-        }
-
-        DisposePickerPage();
-    }
 }

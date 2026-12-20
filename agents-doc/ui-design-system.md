@@ -23,8 +23,8 @@ Uno/WinUI controls.
 
 ## State and navigation
 
-- `KitchenUiComposition` creates per-kitchen state and the shell. `KitchenShell` creates and disposes
-  the current route view while retaining the state models across navigation.
+- Each window's `KitchenUiComposition` creates state for its current kitchen and the shell.
+  `KitchenShell` creates and disposes the current route view while retaining state across navigation.
 - Route transitions are awaited and activate the selected page. Do not use `Loaded` or one-time load
   flags to fetch page data.
 - State models own DTOs, loading/error state, and API-backed commands. They never create controls or

@@ -18,7 +18,7 @@ public static class DependencyInjection
 
         services.AddSingleton<IAppSettingsApi, AppSettingsApi>();
         services.AddSingleton<IAgentProfilesApi, AgentProfilesApi>();
-        services.AddSingleton<IKitchenRuntime, CodeKitchenRuntime>();
+        services.AddScoped<IKitchenRuntime, CodeKitchenRuntime>();
         return services;
     }
 }

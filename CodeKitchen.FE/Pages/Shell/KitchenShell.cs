@@ -31,6 +31,9 @@ namespace CodeKitchen.FE.Pages;
                                 AutomationProperties.AutomationId="NavSettings" />
             </.MenuItems>
             <.FooterMenuItems>
+            <NavigationViewItem Content="New window" Tag="NewWindow"
+                                Icon=`new SymbolIcon { Symbol = Symbol.Add }`
+                                AutomationProperties.AutomationId="NavNewWindow" />
             <NavigationViewItem Content="Close kitchen" Tag="CloseKitchen"
                                 Icon=`new SymbolIcon { Symbol = Symbol.Cancel }`
                                 AutomationProperties.AutomationId="NavCloseKitchen" />
@@ -90,6 +93,8 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
     private KitchenTheme theme = KitchenTheme.Global;
 
     public event Func<Task>? CloseKitchenRequested;
+
+    public event Func<Task>? NewWindowRequested;
 
     [QuickMarkupConstructor]
     private void Ctor(
@@ -314,6 +319,20 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
             return;
         }
 
+        if (item.Tag is string action && action == "NewWindow")
+        {
+            try
+            {
+                await RequestNewWindow();
+            }
+            finally
+            {
+                SelectNavigationItem(Shell.CurrentPage);
+            }
+
+            return;
+        }
+
         if (item.Tag is KitchenPage page)
         {
             await NavigateAsync(page, null);
@@ -399,6 +418,9 @@ public sealed partial class KitchenShell : IQuickMarkupComponent<UIElement>, IAs
             await closeKitchen();
         }
     }
+
+    private Task RequestNewWindow() =>
+        NewWindowRequested?.Invoke() ?? Task.CompletedTask;
 
     public async ValueTask DisposeAsync()
     {

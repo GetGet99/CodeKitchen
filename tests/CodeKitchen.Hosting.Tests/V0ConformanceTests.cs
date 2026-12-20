@@ -288,10 +288,8 @@ public class InstanceConformanceTests : HostingTestBase
             .GetAsyncEnumerator(cancellation.Token);
         var next = requests.MoveNextAsync().AsTask();
 
-        var services = new ServiceCollection();
-        services.AddCodeKitchenHosting();
-        await using var secondProvider = services.BuildServiceProvider();
-        var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
+        await using var secondScope = Provider.CreateAsyncScope();
+        var secondRuntime = secondScope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
 
         Assert.Equal(KitchenOpenStatus.ActivatedExistingInstance, second.Status);
@@ -308,8 +306,10 @@ public class InstanceConformanceTests : HostingTestBase
 
         var services = new ServiceCollection();
         services.AddCodeKitchenHosting();
-        await using var secondProvider = services.BuildServiceProvider();
-        var secondRuntime = secondProvider.GetRequiredService<IKitchenRuntime>();
+        await using var secondProvider =
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var secondScope = secondProvider.CreateAsyncScope();
+        var secondRuntime = secondScope.ServiceProvider.GetRequiredService<IKitchenRuntime>();
         var second = await OpenAsync(secondRuntime, Root);
 
         Assert.Equal(KitchenOpenStatus.Failed, second.Status);
