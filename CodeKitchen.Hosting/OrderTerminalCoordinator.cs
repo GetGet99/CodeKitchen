@@ -16,6 +16,7 @@ namespace CodeKitchen.Hosting;
 
 public sealed class OrderTerminalCoordinator(
     StartTerminalHandler startTerminal,
+    SavePastedTerminalImageHandler savePastedImage,
     OrderDetailsQuery orderDetails,
     IClock clock,
     ILogger<OrderTerminalCoordinator> logger)
@@ -237,6 +238,18 @@ public sealed class OrderTerminalCoordinator(
         {
             gate.Release();
         }
+    }
+
+    public async Task<Result<string>> SavePastedImageAsync(ReadOnlyMemory<byte> pngBytes, CancellationToken ct)
+    {
+        if (_shuttingDown || _disposed)
+        {
+            return Result<string>.Fail(
+                KitchenErrorCode.TerminalImagePasteFailed,
+                "The kitchen terminal runtime is shutting down.");
+        }
+
+        return await savePastedImage.ExecuteAsync(pngBytes, ct);
     }
 
     public async Task<Result<IAsyncDisposable>> AcquireFinishGuardAsync(long orderNumber, CancellationToken ct)

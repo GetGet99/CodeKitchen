@@ -462,6 +462,7 @@ public sealed partial class OrderWorkspacePage : IQuickMarkupComponent<UIElement
         };
         AutomationProperties.SetName(control, $"Terminal for order #{_orderNumber:D3}");
         AutomationProperties.SetAutomationId(control, automationId);
+        control.ImageFilePasteCallback = SavePastedImageAsync;
         control.AttachTransport(transport);
         control.Loaded += (_, _) =>
         {
@@ -478,6 +479,21 @@ public sealed partial class OrderWorkspacePage : IQuickMarkupComponent<UIElement
             }
         };
         return control;
+    }
+
+    private async Task<string?> SavePastedImageAsync(byte[] pngBytes, CancellationToken ct)
+    {
+        var saved = await _terminals.SavePastedImageAsync(pngBytes, ct);
+        if (!saved.IsSuccess)
+        {
+            _terminalLogger.LogWarning(
+                "A pasted image could not be saved for order {OrderNumber}: {Error}",
+                _orderNumber,
+                KitchenErrorFormatter.Format(saved.Error!));
+            return null;
+        }
+
+        return saved.Value;
     }
 
     private bool IsTerminalSurfaceRegistered(TerminalControl control) =>

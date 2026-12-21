@@ -11,6 +11,7 @@ public static class DependencyInjection
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IPersistentProcessRunner, PersistentProcessRunner>();
         services.AddSingleton<ITerminalProcessHost, PortaTerminalProcessHost>();
+        services.AddSingleton<IPastedImageFileStore, PastedImageFileStore>();
         services.AddSingleton<IProcessStarter, ProcessStarter>();
         services.AddSingleton<IShellRunner, ShellRunner>();
         services.AddSingleton<IFileSystem, FileSystem>();

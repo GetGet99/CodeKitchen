@@ -19,4 +19,6 @@ public interface IOrderTerminalApi
         long orderNumber,
         string sessionId,
         CancellationToken ct);
+
+    Task<Result<string>> SavePastedImageAsync(ReadOnlyMemory<byte> pngBytes, CancellationToken ct);
 }

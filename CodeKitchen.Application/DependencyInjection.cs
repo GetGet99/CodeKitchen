@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddSingleton<UseCases.Orders.StartOrderHandler>();
         services.AddSingleton<UseCases.Orders.FinishOrderHandler>();
         services.AddSingleton<UseCases.Orders.StartTerminalHandler>();
+        services.AddSingleton<UseCases.Orders.SavePastedTerminalImageHandler>();
         services.AddSingleton<UseCases.Orders.OrderBoardQuery>();
         services.AddSingleton<UseCases.Orders.OrderDetailsQuery>();
         services.AddSingleton<UseCases.Orders.LogbookQuery>();

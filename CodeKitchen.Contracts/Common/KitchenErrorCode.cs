@@ -30,6 +30,7 @@ public enum KitchenErrorCode
     TerminalSessionNotFound,
     TerminalStartupFailed,
     TerminalShutdownFailed,
+    TerminalImagePasteFailed,
     OperationFailed,
     Unexpected
 }
