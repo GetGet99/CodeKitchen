@@ -993,7 +993,7 @@ public sealed partial class OrderWorkspacePage : IQuickMarkupComponent<UIElement
         bool isClosable,
         string? sessionId)
     {
-        var item = new TabViewItem
+        var item = new WorkspaceTabViewItem
         {
             Header = title,
             Content = content,
@@ -1064,6 +1064,18 @@ public sealed partial class OrderWorkspacePage : IQuickMarkupComponent<UIElement
         string Title);
 
     private sealed record WorkspaceMenuAction(WorkspaceMenuActionKind Kind, string Value);
+
+    private sealed class WorkspaceTabViewItem : TabViewItem
+    {
+        protected override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            if (GetTemplateChild("CloseButton") is Button closeButton)
+            {
+                ToolTipService.SetToolTip(closeButton, null);
+            }
+        }
+    }
 
     private enum WorkspaceTabKind
     {
